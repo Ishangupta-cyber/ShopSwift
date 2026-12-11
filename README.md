@@ -2,7 +2,18 @@
 
 A full-stack **MERN e-commerce platform** built with flash sales in mind: high read traffic, limited stock, and many buyers competing for the same items.
 
-> **Status:** Phase 1 (core MERN) complete. Caching, indexing, queues and Docker/Nginx deployment are on the [roadmap](#roadmap).
+> **Status:** Phase 1 (core MERN) and Phase 2 (indexing, caching, load testing) complete. Queues, Docker/Nginx and deployment are on the [roadmap](#roadmap).
+
+## Performance at a glance
+
+Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PERFORMANCE.md)):
+
+| | No indexes, no cache | + MongoDB indexes | + Redis cache |
+|---|---|---|---|
+| **Max throughput** | 63 req/s | 462 req/s | **1,305 req/s** (20.7×) |
+| **p95 latency** (100 shoppers) | 2,399 ms | 48.9 ms | **6.7 ms** |
+| **Docs scanned per listing page** | 50,016 | 12 | 0 (cache hit) |
+| **Cache hit rate** | — | — | 97.7% |
 
 ## Features
 
@@ -29,13 +40,16 @@ A full-stack **MERN e-commerce platform** built with flash sales in mind: high r
 | Many parallel 401s when the token expires | The Axios interceptor shares one in-flight refresh request, then retries the queued calls. |
 | Double cancellation restocking twice | The status flip is an atomic compare-and-set, so stock is restored once. |
 | Old orders changing when a product is edited | Order items store a snapshot of name, price and image. Products are soft-deleted. |
+| Slow listings at scale | Compound indexes designed with the ESR rule (Equality, Sort, Range) for every listing query, and a weighted text index instead of `$regex`. Measured with `explain()`: 13–19× faster queries, 96% fewer documents examined. |
+| Repeated identical reads | Redis cache-aside with O(1) invalidation through versioned keys, TTL jitter, and request coalescing (50 concurrent cold requests → ~1 DB query). Fails open: if Redis goes down, the API keeps serving from MongoDB. |
 | Bad input | Every body and query is validated with Zod. One central error handler maps Mongoose errors to clean 4xx responses. |
 
 ## Tech stack
 
 - **Frontend:** React 19, React Router 7, Axios, Vite
 - **Backend:** Node.js, Express 5, Mongoose 9, Zod, JWT, bcrypt, Helmet
-- **Database:** MongoDB
+- **Database & cache:** MongoDB, Redis (ioredis)
+- **Testing:** k6 load tests
 
 ## Project structure
 
@@ -55,12 +69,20 @@ ShopSwift/
         ├── routes/         # route definitions
         ├── middleware/     # auth, validation, errors
         ├── validators/     # zod schemas
+        ├── utils/cache.js  # Redis cache-aside helpers
+        ├── scripts/        # index sync + query benchmark
         └── seed.js         # demo data
+├── loadtest/               # k6 load test scripts
+└── docs/PERFORMANCE.md     # benchmark results
 ```
 
 ## Getting started
 
-**Prerequisites:** Node.js 20+ and MongoDB (local, Atlas, or `docker run -d -p 27017:27017 mongo:8`).
+**Prerequisites:** Node.js 20+, MongoDB, and optionally Redis:
+```bash
+docker run -d -p 27017:27017 --name mongo mongo:8
+docker run -d -p 6379:6379 --name redis redis:7     # optional: the API runs without it
+```
 
 ```bash
 # 1. API
@@ -83,7 +105,14 @@ npm run dev                 # http://localhost:5173
 | Admin | `admin@shopswift.dev` | `admin123` |
 | User | `user@shopswift.dev` | `user123` |
 
-To generate a large catalog for load testing: `npm run seed -- --count=5000`
+**Performance scripts** (inside `server/`)
+
+| Command | What it does |
+|---|---|
+| `npm run seed -- --fresh --count=50000` | Generates a large catalog |
+| `npm run bench:queries` | Compares `explain()` stats and timings with and without indexes |
+| `npm run indexes:sync` | Creates indexes (run on deploy; autoIndex is off in production) |
+| `k6 run loadtest/products.js` | Load test (see [loadtest/](loadtest/README.md)) |
 
 ## API overview
 
@@ -101,12 +130,12 @@ To generate a large catalog for load testing: `npm run seed -- --count=5000`
 | PATCH | `/api/orders/:id/pay` · `/api/orders/:id/cancel` | User (owner) |
 | GET · PATCH | `/api/orders` · `/api/orders/:id/status` | Admin |
 | GET · PATCH | `/api/admin/stats` · `/api/admin/users` · `/api/admin/users/:id/role` | Admin |
-| GET | `/api/health` | Public |
+| GET | `/api/health` (DB + Redis status) | Public |
 
 ## Roadmap
 
 - [x] **Phase 1:** Core MERN: auth, products, cart, orders, admin panel
-- [ ] **Phase 2:** Performance: MongoDB compound and text indexes (with `explain()` before/after), Redis cache-aside for products, k6 load tests
+- [x] **Phase 2:** Performance: MongoDB compound and text indexes (with `explain()` before/after), Redis cache-aside for products, k6 load tests
 - [ ] **Phase 3:** System design: Redis atomic stock for flash sales, Redis rate limiter, BullMQ worker for emails and invoices, Socket.io live stock
 - [ ] **Phase 4:** DevOps: Docker and docker-compose, Nginx reverse proxy and load balancer across 3 API instances
 - [ ] **Phase 5:** Deployment: AWS EC2, HTTPS with Let's Encrypt, GitHub Actions CI/CD

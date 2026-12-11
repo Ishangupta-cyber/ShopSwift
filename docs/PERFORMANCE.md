@@ -46,3 +46,42 @@ Product listings, product pages and categories are cached in Redis (`server/src/
 | **Fail-open**: if Redis is down, the API reads from MongoDB (`X-Cache: BYPASS`) and reconnects in the background | The cache is an optimization, never a single point of failure. Tested by stopping Redis mid-traffic: every request still returned 200. |
 | **Admins bypass the cache** | The admin panel always sees fresh data, including hidden products. |
 | **Orders do not invalidate the cache** | During a flash sale every purchase would wipe the cache exactly when it matters most. Displayed stock can be up to 60s old, but this is safe: cart and checkout always check stock atomically in MongoDB. Live stock is a Phase 3 item. |
+
+## 3. Load tests (k6)
+
+Script: [`loadtest/products.js`](../loadtest/products.js). Traffic mix: 25% home page, 25% category pages, 15% filtered/sorted listings, 25% product pages (skewed towards popular products, as in a real sale) and 10% keyword search. A single Node.js API process; k6, MongoDB and Redis all ran on the same laptop.
+
+Three setups, same data (50,016 products):
+- **A**: no compound indexes, no cache (only `_id`, `slug` and the text index, so search still works)
+- **B**: compound indexes, no cache
+- **C**: compound indexes plus Redis cache
+
+### Realistic traffic: 100 shoppers, 0–0.5s think time, 30s sustained
+
+| Setup | Requests/sec | Median | p95 | p99 | Errors | Cache hit rate |
+|---|---|---|---|---|---|---|
+| A: no indexes, no cache | 64 | 1,044 ms | 2,399 ms | 2,815 ms | 0% | — |
+| B: indexes | 310 | 12.5 ms | 48.9 ms | 78.6 ms | 0% | — |
+| C: indexes + Redis | 326 | **3.8 ms** | **6.7 ms** | **11.2 ms** | 0% | **97.7%** |
+
+**p95 latency: 2,399 ms → 6.7 ms (358× faster).** Requests/sec is similar for B and C here because the shoppers' think time limits how fast requests arrive; the stress test below shows the real capacity.
+
+### Capacity (stress) test: 50 users, no think time, 20s sustained
+
+| Setup | Max throughput | Median | p95 | p99 | Errors | Cache hit rate |
+|---|---|---|---|---|---|---|
+| A: no indexes, no cache | 63 req/s | 601 ms | 1,411 ms | 1,692 ms | 0% | — |
+| B: indexes | 462 req/s | 91 ms | 131 ms | 157 ms | 0% | — |
+| C: indexes + Redis | **1,305 req/s** | **27 ms** | **49 ms** | **61 ms** | 0% | **99.3%** |
+
+**Throughput: 63 → 1,305 req/s (20.7×)** on a single Node process. Indexes gave 7.3×; Redis gave another 2.8× on top.
+
+### How to reproduce
+
+```bash
+cd server
+npm run seed -- --fresh --count=50000
+npm start                                       # with REDIS_URL set (or CACHE_ENABLED=false for setup B)
+k6 run loadtest/products.js                     # realistic traffic (run from the repo root)
+k6 run -e THINK=0 -e VUS=50 loadtest/products.js  # capacity test
+```
