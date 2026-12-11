@@ -7,13 +7,16 @@
     "start": "node src/server.js",
     "seed": "node src/seed.js",
     "indexes:sync": "node src/scripts/syncIndexes.js",
-    "bench:queries": "node src/scripts/benchmarkQueries.js"
+    "bench:queries": "node src/scripts/benchmarkQueries.js",
+    "worker": "node src/worker.js",
+    "dev:worker": "nodemon src/worker.js"
   },
   "author": "Ishan Gupta",
   "license": "MIT",
   "description": "ShopSwift REST API (Express + MongoDB)",
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "bullmq": "^6.7.13",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
@@ -23,6 +26,7 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.4",
     "morgan": "^1.12.1",
+    "nodemailer": "^10.6.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -22,6 +22,10 @@ export const env = {
     enabled: process.env.CACHE_ENABLED !== 'false',
     ttlSeconds: Number(process.env.CACHE_TTL_SECONDS) || 60,
   },
+  email: {
+    smtpUrl: process.env.SMTP_URL, // optional: without it emails are logged instead of sent
+    from: process.env.EMAIL_FROM || 'ShopSwift <no-reply@shopswift.dev>',
+  },
   rateLimit: {
     // set to false only for local load tests (all traffic comes from one IP)
     enabled: process.env.RATE_LIMIT_ENABLED !== 'false',

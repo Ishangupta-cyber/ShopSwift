@@ -7,6 +7,7 @@ const router = Router();
 router.use(protect, adminOnly);
 router.get('/stats', admin.getStats);
 router.get('/users', admin.listUsers);
+router.get('/queues', admin.getQueueStats);
 router.patch('/users/:id/role', admin.updateUserRole);
 
 export default router;

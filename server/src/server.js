@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { connectDB } from './config/db.js';
 import { closeRedis, connectRedis } from './config/redis.js';
+import { closeEmailQueue } from './queues/emailQueue.js';
 import app from './app.js';
 
 async function start() {
@@ -15,7 +16,7 @@ async function start() {
   const shutdown = (signal) => {
     console.log(`${signal} received, shutting down gracefully...`);
     server.close(async () => {
-      await Promise.allSettled([mongoose.connection.close(), closeRedis()]);
+      await Promise.allSettled([mongoose.connection.close(), closeRedis(), closeEmailQueue()]);
       process.exit(0);
     });
   };

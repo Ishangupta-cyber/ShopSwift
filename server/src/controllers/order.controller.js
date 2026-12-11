@@ -1,6 +1,7 @@
 import { Cart } from '../models/Cart.js';
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
+import { enqueueEmail } from '../queues/emailQueue.js';
 import { ApiError } from '../utils/ApiError.js';
 
 const FREE_SHIPPING_THRESHOLD = 999;
@@ -8,6 +9,10 @@ const SHIPPING_FEE = 49;
 const TAX_RATE = 0.18;
 
 const round = (n) => Math.round(n * 100) / 100;
+
+// fire-and-forget: enqueueEmail never throws and must not delay the response
+const notifyStatus = (order, status) =>
+  enqueueEmail('order-status', { orderId: order._id.toString(), status }, `status-${order._id}-${status}`);
 
 export function calculatePrices(items) {
   const itemsPrice = round(items.reduce((sum, i) => sum + i.price * i.quantity, 0));
@@ -74,6 +79,8 @@ export async function createOrder(req, res) {
     cart.items = [];
     await cart.save();
 
+    enqueueEmail('order-confirmation', { orderId: order._id.toString() }, `confirm-${order._id}`);
+
     res.status(201).json({ success: true, order });
   } catch (err) {
     await restoreStock(reserved);
@@ -108,6 +115,7 @@ export async function payOrder(req, res) {
   order.status = 'paid';
   order.paidAt = new Date();
   await order.save();
+  notifyStatus(order, 'paid');
   res.json({ success: true, order });
 }
 
@@ -126,6 +134,7 @@ export async function cancelOrder(req, res) {
   if (!cancelled) throw ApiError.conflict('Order status changed, please retry');
 
   await restoreStock(order.items);
+  notifyStatus(cancelled, 'cancelled');
   res.json({ success: true, order: cancelled });
 }
 
@@ -173,5 +182,6 @@ export async function updateOrderStatus(req, res) {
   if (status === 'paid') order.paidAt = new Date();
   if (status === 'delivered') order.deliveredAt = new Date();
   await order.save();
+  notifyStatus(order, status);
   res.json({ success: true, order });
 }

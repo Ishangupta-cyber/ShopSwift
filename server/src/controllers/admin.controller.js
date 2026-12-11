@@ -1,6 +1,7 @@
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
+import { getEmailQueue } from '../queues/emailQueue.js';
 import { ApiError } from '../utils/ApiError.js';
 
 export async function getStats(_req, res) {
@@ -62,4 +63,15 @@ export async function updateUserRole(req, res) {
   );
   if (!user) throw ApiError.notFound('User not found');
   res.json({ success: true, user });
+}
+
+export async function getQueueStats(_req, res) {
+  const queue = getEmailQueue();
+  if (!queue) return res.json({ success: true, queues: {} });
+  try {
+    const counts = await queue.getJobCounts('waiting', 'active', 'delayed', 'completed', 'failed');
+    res.json({ success: true, queues: { emails: counts } });
+  } catch (err) {
+    throw new ApiError(503, `Queue unavailable: ${err.message}`);
+  }
 }
