@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
+import os from 'node:os';
 import { env } from './config/env.js';
 import { redisStatus } from './config/redis.js';
 import { errorHandler, notFound } from './middleware/error.js';
@@ -24,13 +25,19 @@ app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 if (!env.isProd) app.use(morgan('dev'));
 
+/*
+ * Health check used by Docker and Nginx. Returns 503 when MongoDB is down, so the
+ * instance is marked unhealthy and taken out of rotation. Redis being down only
+ * degrades the API (no cache / rate limiting), so it still reports 200.
+ */
 app.get('/api/health', (_req, res) => {
-  res.json({
-    status: 'ok',
-    uptime: process.uptime(),
-    db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+  const dbUp = mongoose.connection.readyState === 1;
+  res.status(dbUp ? 200 : 503).json({
+    status: dbUp ? 'ok' : 'unavailable',
+    instance: os.hostname(), // container id: shows which replica answered
+    uptime: Math.round(process.uptime()),
+    db: dbUp ? 'connected' : 'disconnected',
     redis: redisStatus(),
-    pid: process.pid,
   });
 });
 
