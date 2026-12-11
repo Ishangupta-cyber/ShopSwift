@@ -1,8 +1,13 @@
 # ⚡ ShopSwift
 
+[![CI/CD](https://github.com/Ishangupta-cyber/ShopSwift/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/Ishangupta-cyber/ShopSwift/actions/workflows/ci-cd.yml)
+
+### 🔗 Live demo: **https://shopswift.duckdns.org**
+No sign-up needed: click **"Try as shopper"** or **"Try as admin (read-only)"** in the banner.
+
 A full-stack **MERN e-commerce platform** built with flash sales in mind: high read traffic, limited stock, and many buyers competing for the same items.
 
-> **Status:** Phases 1–4 complete: core MERN, performance (indexing, caching, load tests), system design (flash sales, rate limiting, background jobs, live updates) and DevOps (Docker, Nginx load balancing across API replicas). Cloud deployment is next on the [roadmap](#roadmap).
+> **Status:** All 5 phases complete: core MERN, performance (indexing, caching, load tests), system design (flash sales, rate limiting, background jobs, live updates), DevOps (Docker, Nginx load balancing) and deployment (AWS EC2, HTTPS, GitHub Actions CI/CD). See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Quick start (Docker)
 
@@ -11,7 +16,7 @@ cp .env.example .env              # set your own JWT secrets
 docker compose up -d --build      # MongoDB, Redis, 3 API replicas, worker, Nginx
 docker compose run --rm migrate node src/seed.js --fresh    # demo data
 ```
-Open **http://localhost:8080** and log in as `admin@shopswift.dev` / `admin123`.
+Open **http://localhost:8080** and click **Try as shopper** / **Try as admin**, or log in as `admin@shopswift.dev` with the `SEED_ADMIN_PASSWORD` from `.env` (`admin123` in the example).
 
 ## Architecture
 
@@ -68,6 +73,11 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 - Flash-sale management: schedule sales, reserve stock, cancel; unsold units return to stock automatically
 - Background queue monitoring (`GET /api/admin/queues`)
 
+**Demo mode** (for visitors and recruiters)
+- One-click **shopper** and **read-only admin** accounts: no sign-up
+- The demo admin can see everything but change nothing; customer data is masked for it
+- Demo orders cancel themselves after 30 minutes so the store never runs dry
+
 ## Engineering highlights
 
 | Problem | Solution |
@@ -87,6 +97,8 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 | CPU hot spot found by profiling | `jsonwebtoken` re-parsed the secret through OpenSSL on every request. Pre-built `KeyObject`s made token verification **19× faster**, and the API is locked to HS256 (blocks alg-confusion attacks). |
 | An instance crashing under load | Nginx retries in-flight idempotent requests on a healthy replica and takes the dead one out of rotation; Docker restarts crashed containers. Health checks return 503 when MongoDB is unreachable, so a broken instance stops getting traffic. |
 | Zero-surprise containers | Multi-stage images running as non-root, graceful `SIGTERM` shutdown in under 1 s, Redis AOF persistence, an index `migrate` job before the API starts, and only Nginx exposed to the host. |
+| Letting strangers into the admin panel safely | Shared demo admin is read-only at the middleware level (every non-GET is `403`), plus a check on the one admin power outside it (cancelling others' orders). Personal data is masked for it, and CI asserts it can't write. |
+| Shipping without breaking production | GitHub Actions runs a full Docker smoke test, then deploys an immutable release over SSH: atomic symlink switch, rolling restart with health checks, and automatic rollback. |
 | Bad input | Every body and query is validated with Zod. One central error handler maps Mongoose errors to clean 4xx responses. |
 
 ## Tech stack
@@ -96,12 +108,15 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 - **Database & cache:** MongoDB, Redis (ioredis, Lua scripts)
 - **Background jobs & real-time:** BullMQ, Nodemailer, Socket.io (+ Redis adapter)
 - **DevOps:** Docker (multi-stage, non-root), docker-compose, Nginx (load balancing, WebSockets, caching)
+- **Cloud & CI/CD:** AWS EC2, MongoDB Atlas, Let's Encrypt (certbot), systemd, GitHub Actions
 - **Testing:** k6 load tests (also run inside Docker)
 
 ## Project structure
 
 ```
 ShopSwift/
+├── .github/workflows/      # CI/CD: Docker smoke test → deploy to EC2
+├── deploy/                 # production: systemd units, Nginx site, release + deploy scripts
 ├── docker-compose.yml      # full stack: mongo, redis, migrate, api ×3, worker, web
 ├── client/                 # React + Vite SPA (Dockerfile + nginx.conf = the edge)
 │   └── src/
@@ -127,7 +142,7 @@ ShopSwift/
 │       ├── worker.js       # background worker process
 │       └── seed.js         # demo data
 ├── loadtest/               # k6 load tests (browsing + flash-sale rush)
-└── docs/PERFORMANCE.md     # benchmark and test results
+└── docs/                   # PERFORMANCE.md (benchmarks) · DEPLOYMENT.md (production)
 ```
 
 ## Local development (without Docker)
@@ -161,7 +176,7 @@ npm run dev                 # http://localhost:5173
 
 | Role | Email | Password |
 |---|---|---|
-| Admin | `admin@shopswift.dev` | `admin123` |
+| Admin | `admin@shopswift.dev` | `admin123` (local only; production uses a private password) |
 | User | `user@shopswift.dev` | `user123` |
 
 **Performance scripts** (inside `server/`)
@@ -203,7 +218,7 @@ npm run dev                 # http://localhost:5173
 - [x] **Phase 2:** Performance: MongoDB compound and text indexes (with `explain()` before/after), Redis cache-aside for products, k6 load tests
 - [x] **Phase 3:** System design: Redis atomic stock for flash sales, Redis rate limiter, BullMQ worker for emails, Socket.io live stock
 - [x] **Phase 4:** DevOps: Docker and docker-compose, Nginx reverse proxy and load balancer across 3 API instances
-- [ ] **Phase 5:** Deployment: AWS EC2, HTTPS with Let's Encrypt, GitHub Actions CI/CD
+- [x] **Phase 5:** Deployment: AWS EC2, HTTPS with Let's Encrypt, GitHub Actions CI/CD, demo mode
 
 ## License
 
