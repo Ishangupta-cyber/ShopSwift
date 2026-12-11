@@ -6,17 +6,18 @@
 import mongoose from 'mongoose';
 import { connectDB } from '../config/db.js';
 import { Cart } from '../models/Cart.js';
+import { FlashSale } from '../models/FlashSale.js';
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
 
 async function main() {
   await connectDB();
-  for (const model of [User, Product, Cart, Order]) {
+  for (const model of [User, Product, Cart, Order, FlashSale]) {
     const dropped = await model.syncIndexes();
     const indexes = await model.collection.indexes();
     console.log(
-      `${model.modelName.padEnd(8)} ${indexes.length} indexes` +
+      `${model.modelName.padEnd(10)} ${indexes.length} indexes` +
         (dropped.length ? ` (dropped: ${dropped.join(', ')})` : '')
     );
   }

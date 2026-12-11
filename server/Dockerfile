@@ -12,7 +12,8 @@ ENV NODE_ENV=production \
     PORT=5000
 WORKDIR /app
 
-# npm/npx/corepack are not needed at runtime: smaller image, less attack surface
+# npm/npx/corepack are not needed at runtime: less attack surface (it does not shrink
+# the image, since the files still exist in the base layer underneath)
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 

@@ -35,7 +35,7 @@ export const verifyRefreshToken = (token) => jwt.verify(token, REFRESH_KEY, VERI
 
 export const refreshCookieOptions = {
   httpOnly: true,
-  secure: env.isProd,
+  secure: env.cookieSecure,
   sameSite: 'strict',
   path: '/api/auth',
   maxAge: 7 * 24 * 60 * 60 * 1000,

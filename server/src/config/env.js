@@ -15,6 +15,10 @@ export const env = {
   port: Number(process.env.PORT) || 5000,
   mongoUri: process.env.MONGO_URI,
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  // Secure cookies need HTTPS; defaults to on in production, override with COOKIE_SECURE
+  cookieSecure: process.env.COOKIE_SECURE
+    ? process.env.COOKIE_SECURE === 'true'
+    : process.env.NODE_ENV === 'production',
   redis: {
     url: process.env.REDIS_URL, // optional: without it the API runs without a cache
   },

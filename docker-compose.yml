@@ -1,0 +1,105 @@
+# ShopSwift: the whole stack with one command.
+#
+#   cp .env.example .env        # set your own JWT secrets
+#   docker compose up -d --build
+#   open http://localhost:8080
+#
+# Scale the API:   docker compose up -d --scale api=5
+# Seed demo data:  docker compose run --rm migrate node src/seed.js --fresh
+
+name: shopswift
+
+x-api: &api
+  build: ./server
+  image: shopswift-api:latest
+  init: true                 # tini as PID 1: forwards signals, reaps zombie processes
+  restart: unless-stopped
+  environment:
+    NODE_ENV: production
+    PORT: 5000
+    MONGO_URI: mongodb://mongo:27017/shopswift
+    REDIS_URL: redis://redis:6379
+    CLIENT_URL: ${PUBLIC_URL:-http://localhost:8080}
+    JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
+    JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
+    COOKIE_SECURE: ${COOKIE_SECURE:-false}       # true once served over HTTPS (Phase 5)
+    RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+    SMTP_URL: ${SMTP_URL:-}
+    EMAIL_FROM: ${EMAIL_FROM:-ShopSwift <no-reply@shopswift.dev>}
+
+services:
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # AOF persistence: queued jobs and flash-sale state survive a restart.
+    # noeviction: BullMQ requires that Redis never silently drops keys.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec",
+              "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # one-shot: create indexes before the API starts (autoIndex is off in production)
+  migrate:
+    <<: *api
+    restart: "no"
+    command: ["node", "src/scripts/syncIndexes.js"]
+    healthcheck:
+      disable: true
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  api:
+    <<: *api
+    deploy:
+      replicas: ${API_REPLICAS:-3}
+    stop_grace_period: 10s
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *api
+    command: ["node", "src/worker.js"]
+    healthcheck:
+      disable: true
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # edge: serves the React app and load-balances the API replicas
+  web:
+    build: ./client
+    image: shopswift-web:latest
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mongo-data:
+  redis-data:
