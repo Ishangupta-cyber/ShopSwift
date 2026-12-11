@@ -45,6 +45,11 @@ log "unpacking release $RELEASE_ID"
 rm -rf "$REL" && mkdir -p "$REL"
 tar -xzf "$TARBALL" -C "$REL"
 rm -f "$TARBALL"
+chmod 755 "$REL"   # Nginx (www-data) must be able to traverse into the release
+
+# the frontend is served straight from disk by Nginx: make sure it can read it
+sudo -u www-data test -r "$REL/client/dist/index.html" \
+  || rollback "Nginx (www-data) cannot read client/dist/index.html"
 
 # the app loads .env itself (dotenv); systemd also reads it via EnvironmentFile
 ln -sfn "$APP_DIR/shared/.env" "$REL/server/.env"

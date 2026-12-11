@@ -23,5 +23,8 @@ echo "==> deploy script"
 cp "$ROOT/deploy/deploy.sh" "$STAGE/deploy.sh"
 
 git -C "$ROOT" rev-parse HEAD > "$STAGE/REVISION" 2>/dev/null || echo unknown > "$STAGE/REVISION"
+# mktemp -d creates the folder as 0700 and tar stores that mode for "./", which would
+# make the release root unreadable for Nginx (www-data) on the server
+chmod 755 "$STAGE"
 tar -czf "$OUT" -C "$STAGE" .
 echo "==> $OUT ($(du -h "$OUT" | cut -f1))"

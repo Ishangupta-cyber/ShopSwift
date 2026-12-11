@@ -151,10 +151,20 @@ jobs:
 
       - name: Verify the live site
         run: |
+          B=https://shopswift.duckdns.org
+          fail() { echo "✘ $1"; exit 1; }
           for i in $(seq 10); do
-            if curl -fsS https://shopswift.duckdns.org/api/health | grep -q '"status":"ok"'; then
-              echo "✔ https://shopswift.duckdns.org is healthy"; exit 0
-            fi
-            sleep 3
+            curl -fsS $B/api/health 2>/dev/null | grep -q '"status":"ok"' && break
+            [ "$i" = 10 ] && fail "API health"; sleep 3
           done
-          echo "Live site not healthy"; exit 1
+          echo "✔ API healthy"
+          # the frontend is served by Nginx from disk, separately from the API:
+          # check it too (an API-only check once missed a broken homepage)
+          page=$(curl -fsS $B/) || fail "homepage returned an error"
+          echo "$page" | grep -q '<div id="root">' || fail "homepage is not the React app"
+          echo "✔ homepage served"
+          asset=$(echo "$page" | grep -o '/assets/[^"]*\.js' | head -1)
+          curl -fsS -o /dev/null "$B$asset" || fail "asset $asset"
+          echo "✔ JS bundle served ($asset)"
+          curl -fsS -o /dev/null $B/flash-sales || fail "SPA route"
+          echo "✔ SPA route served"
