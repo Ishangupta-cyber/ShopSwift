@@ -2,7 +2,7 @@
  * Seeds the database with an admin, a demo user and sample products.
  *   npm run seed            -> seed (keeps existing data)
  *   npm run seed -- --fresh -> wipe users/products/carts/orders first
- *   npm run seed -- --count=5000 -> generate extra products (for load testing later)
+ *   npm run seed -- --count=50000 -> generate extra products (for benchmarks / load tests)
  */
 import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
@@ -36,7 +36,12 @@ const baseProducts = [
   ['Beard Grooming Kit', 'beauty', 'Groomly', 1199, 18],
 ];
 
+const NOW = Date.now();
+const HOUR = 60 * 60 * 1000;
+
 function makeProduct([name, category, brand, price, stock], i) {
+  // spread creation dates over the past (base products are the newest)
+  const createdAt = new Date(NOW - i * HOUR);
   return {
     name,
     slug: slugify(name),
@@ -48,6 +53,9 @@ function makeProduct([name, category, brand, price, stock], i) {
     images: [img(slugify(name))],
     rating: Math.round((3.5 + ((i * 7) % 15) / 10) * 10) / 10,
     numReviews: (i * 13) % 200,
+    isActive: i < 16 || i % 25 !== 0, // ~4% of generated products are hidden
+    createdAt,
+    updatedAt: createdAt,
   };
 }
 
@@ -84,10 +92,16 @@ async function seed() {
   const ops = products.map((p) => ({
     updateOne: { filter: { slug: p.slug }, update: { $setOnInsert: p }, upsert: true },
   }));
-  const result = await Product.bulkWrite(ops, { ordered: false });
+  let inserted = 0;
+  const BATCH = 5000;
+  for (let i = 0; i < ops.length; i += BATCH) {
+    const result = await Product.bulkWrite(ops.slice(i, i + BATCH), { ordered: false, timestamps: false });
+    inserted += result.upsertedCount;
+    if (ops.length > BATCH) console.log(`  ...${Math.min(i + BATCH, ops.length)}/${ops.length}`);
+  }
 
   console.log(`Users ready: admin@shopswift.dev / admin123, user@shopswift.dev / user123`);
-  console.log(`Products inserted: ${result.upsertedCount} (total ${await Product.countDocuments()})`);
+  console.log(`Products inserted: ${inserted} (total ${await Product.countDocuments()})`);
 }
 
 seed()

@@ -42,4 +42,11 @@ const orderSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// "my orders" page: equality on user, sorted by newest
+orderSchema.index({ user: 1, createdAt: -1 });
+// admin orders list filtered by status, newest first
+orderSchema.index({ status: 1, createdAt: -1 });
+// admin orders list without a filter + recent orders on the dashboard
+orderSchema.index({ createdAt: -1 });
+
 export const Order = mongoose.model('Order', orderSchema);

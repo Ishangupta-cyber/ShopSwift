@@ -20,8 +20,26 @@ const productSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// NOTE: query indexes (category/price, text search) are added in the
-// performance phase so the before/after impact can be measured with explain().
+/*
+ * Indexes follow the ESR rule (Equality -> Sort -> Range) for the shop's real queries.
+ * `isActive` leads every index because every public query filters on it.
+ * Measured impact: see docs/PERFORMANCE.md (npm run bench:queries).
+ */
+// category page, newest first (default listing with a category filter)
+productSchema.index({ isActive: 1, category: 1, createdAt: -1 });
+// category + price range / price sort
+productSchema.index({ isActive: 1, category: 1, price: 1 });
+// all products: newest, price sort / price range, top rated
+productSchema.index({ isActive: 1, createdAt: -1 });
+productSchema.index({ isActive: 1, price: 1 });
+productSchema.index({ isActive: 1, rating: -1 });
+// admin low-stock alert
+productSchema.index({ isActive: 1, stock: 1 });
+// keyword search: replaces an unanchored $regex that always scanned every document
+productSchema.index(
+  { name: 'text', brand: 'text', description: 'text' },
+  { name: 'product_text_search', weights: { name: 10, brand: 5, description: 1 } }
+);
 
 export function slugify(text) {
   return text

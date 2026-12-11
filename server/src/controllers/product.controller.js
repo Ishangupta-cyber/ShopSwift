@@ -8,8 +8,6 @@ const SORTS = {
   rating: { rating: -1 },
 };
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 export async function listProducts(req, res) {
   const { keyword, category, minPrice, maxPrice, sort, page, limit, includeInactive } =
     req.validatedQuery;
@@ -23,7 +21,8 @@ export async function listProducts(req, res) {
     if (minPrice !== undefined) filter.price.$gte = minPrice;
     if (maxPrice !== undefined) filter.price.$lte = maxPrice;
   }
-  if (keyword) filter.name = { $regex: escapeRegex(keyword), $options: 'i' };
+  // text index search (word/stem based) instead of a regex that cannot use an index
+  if (keyword) filter.$text = { $search: keyword };
 
   const [products, total] = await Promise.all([
     Product.find(filter)
