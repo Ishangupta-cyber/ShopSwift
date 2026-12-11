@@ -25,6 +25,7 @@ x-api: &api
     COOKIE_SECURE: ${COOKIE_SECURE:-false}       # true once served over HTTPS (Phase 5)
     RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
     SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}  # required by the seed script in production mode
+    DEMO_MODE: ${DEMO_MODE:-true}                   # one-click demo accounts
     SMTP_URL: ${SMTP_URL:-}
     EMAIL_FROM: ${EMAIL_FROM:-ShopSwift <no-reply@shopswift.dev>}
 

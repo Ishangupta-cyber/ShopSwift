@@ -30,6 +30,10 @@ export const env = {
     smtpUrl: process.env.SMTP_URL, // optional: without it emails are logged instead of sent
     from: process.env.EMAIL_FROM || 'ShopSwift <no-reply@shopswift.dev>',
   },
+  // one-click demo accounts for visitors (shopper + read-only admin)
+  demo: {
+    enabled: process.env.DEMO_MODE === 'true',
+  },
   rateLimit: {
     // set to false only for local load tests (all traffic comes from one IP)
     enabled: process.env.RATE_LIMIT_ENABLED !== 'false',

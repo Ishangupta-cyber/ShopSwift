@@ -55,7 +55,13 @@ export async function optionalAuth(req, _res, next) {
   next();
 }
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
 export function adminOnly(req, _res, next) {
   if (req.user?.role !== 'admin') throw ApiError.forbidden('Admin access required');
+  // the public demo admin can look at everything but change nothing
+  if (req.user.isDemo && !SAFE_METHODS.has(req.method)) {
+    throw ApiError.forbidden('The demo admin is read-only: changes are disabled in demo mode.');
+  }
   next();
 }

@@ -8,6 +8,8 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, minlength: 6, select: false },
     role: { type: String, enum: ['user', 'admin'], default: 'user' },
     tokenVersion: { type: Number, default: 0 },
+    // shared public demo account: admin demo is read-only, personal data is masked for it
+    isDemo: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

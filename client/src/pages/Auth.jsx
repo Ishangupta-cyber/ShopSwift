@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { errorMessage } from '../api/client';
+import { DemoButtons, useDemoEnabled } from '../components/DemoBanner';
 import { Alert } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 
@@ -8,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 export default function Auth({ mode }) {
   const isLogin = mode === 'login';
   const { user, login, register } = useAuth();
+  const demoEnabled = useDemoEnabled();
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from || '/';
@@ -71,8 +73,11 @@ export default function Auth({ mode }) {
             <>Already have an account? <Link to="/login" state={location.state}>Log in</Link></>
           )}
         </p>
-        {isLogin && (
-          <p className="muted small center">Demo: user@shopswift.dev / user123</p>
+        {demoEnabled && (
+          <div className="demo-box">
+            <span className="muted small">Just looking around? No sign-up needed:</span>
+            <DemoButtons />
+          </div>
         )}
       </form>
     </div>

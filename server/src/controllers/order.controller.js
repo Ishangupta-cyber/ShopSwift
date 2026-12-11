@@ -3,6 +3,7 @@ import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { enqueueEmail } from '../queues/index.js';
 import { ApiError } from '../utils/ApiError.js';
+import { isDemoAdmin, maskOrder } from '../utils/privacy.js';
 
 const FREE_SHIPPING_THRESHOLD = 999;
 const SHIPPING_FEE = 49;
@@ -102,8 +103,9 @@ async function findAccessibleOrder(req) {
 }
 
 export async function getOrder(req, res) {
-  const { order } = await findAccessibleOrder(req);
-  res.json({ success: true, order });
+  const { order, isOwner } = await findAccessibleOrder(req);
+  const body = !isOwner && isDemoAdmin(req) ? maskOrder(order.toObject()) : order;
+  res.json({ success: true, order: body });
 }
 
 /** Mock payment: a real gateway (Razorpay/Stripe) webhook would call this logic. */
@@ -120,7 +122,10 @@ export async function payOrder(req, res) {
 }
 
 export async function cancelOrder(req, res) {
-  const { order } = await findAccessibleOrder(req);
+  const { order, isOwner } = await findAccessibleOrder(req);
+  if (!isOwner && isDemoAdmin(req)) {
+    throw ApiError.forbidden('The demo admin is read-only: changes are disabled in demo mode.');
+  }
   if (!['pending', 'paid'].includes(order.status)) {
     throw ApiError.badRequest(`Cannot cancel an order that is ${order.status}`);
   }
@@ -154,7 +159,7 @@ export async function listAllOrders(req, res) {
   ]);
   res.json({
     success: true,
-    orders,
+    orders: isDemoAdmin(req) ? orders.map(maskOrder) : orders,
     pagination: { page, limit, total, pages: Math.ceil(total / limit) || 1 },
   });
 }

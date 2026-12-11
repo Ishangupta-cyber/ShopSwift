@@ -114,6 +114,14 @@ export const registerLimiter = rateLimit({
   message: 'Too many accounts created from this IP. Please try again later.',
 });
 
+// one-click demo logins, per IP
+export const demoLimiter = rateLimit({
+  name: 'demo',
+  windowSec: 15 * 60,
+  max: 30,
+  message: 'Too many demo logins from this network. Please try again later.',
+});
+
 // checkout abuse, per user (runs after protect)
 export const orderLimiter = rateLimit({
   name: 'orders',

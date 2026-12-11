@@ -161,6 +161,13 @@ textarea.input { resize: vertical; }
 .stat strong { font-size: 1.6rem; }
 .status-strip { display: flex; flex-wrap: wrap; gap: 1.25rem; margin-top: 1rem; }
 
+/* demo mode */
+.demo-banner { background: #eef2ff; border-bottom: 1px solid #c7d2fe; font-size: 0.9rem; }
+.demo-banner.demo-active { background: #fffbeb; border-bottom-color: #fde68a; }
+.demo-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.55rem 1.25rem; flex-wrap: wrap; }
+.demo-buttons { display: inline-flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.demo-box { border-top: 1px solid var(--border); padding-top: 1rem; display: flex; flex-direction: column; gap: 0.6rem; align-items: center; }
+
 /* flash sales */
 .flash-link { color: var(--danger) !important; font-weight: 700 !important; }
 .flash-hero h1 { color: var(--danger); }

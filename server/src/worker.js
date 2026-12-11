@@ -12,6 +12,7 @@ import { orderConfirmationEmail, orderStatusEmail } from './emails/templates.js'
 import { Order } from './models/Order.js';
 import './models/User.js'; // registers the model used by populate()
 import { QUEUE_NAMES, redisOptionsFromUrl } from './queues/connection.js';
+import { cleanupDemoOrders } from './services/demo.service.js';
 import { settleOverdueSales, settleSale } from './services/flashSale.service.js';
 import { sendMail } from './services/mailer.js';
 import { invalidate } from './utils/cache.js';
@@ -30,9 +31,12 @@ async function processEmail(job) {
   const build = emailHandlers[job.name];
   if (!build) throw new UnrecoverableError(`Unknown email job: ${job.name}`);
 
-  const order = await Order.findById(job.data.orderId).populate('user', 'name email').lean();
+  const order = await Order.findById(job.data.orderId).populate('user', 'name email isDemo').lean();
   // nothing to retry if the order or user no longer exists
   if (!order?.user) throw new UnrecoverableError(`Order ${job.data.orderId} not found`);
+
+  // shared demo accounts have no real inbox
+  if (order.user.isDemo) return { to: order.user.email, subject: 'skipped (demo account)' };
 
   const email = build(order, job.data);
   await sendMail({ to: order.user.email, ...email }); // throws -> BullMQ retries with backoff
@@ -47,6 +51,7 @@ async function processFlashSale(job) {
 }
 
 const SWEEP_EVERY_MS = 60 * 1000;
+const DEMO_ORDER_TTL_MS = 30 * 60 * 1000; // demo orders are cancelled after 30 minutes
 const SETTLE_GRACE_MS = 30 * 1000; // same grace as the API's scheduled settlement
 
 async function sweepFlashSales() {
@@ -58,6 +63,17 @@ async function sweepFlashSales() {
     if (settled.length) await invalidate('products');
   } catch (err) {
     console.warn('Flash-sale sweep failed:', err.message);
+  }
+  if (env.demo.enabled) {
+    try {
+      const n = await cleanupDemoOrders(DEMO_ORDER_TTL_MS);
+      if (n) {
+        console.log(`✔ cancelled ${n} expired demo order(s), stock returned`);
+        await invalidate('products');
+      }
+    } catch (err) {
+      console.warn('Demo cleanup failed:', err.message);
+    }
   }
 }
 

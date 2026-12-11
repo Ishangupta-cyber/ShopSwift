@@ -33,6 +33,12 @@ export function AuthProvider({ children }) {
     []
   );
 
+  // one-click shared demo account: role is 'shopper' or 'admin' (read-only)
+  const demoLogin = useCallback(
+    async (role) => handleAuth((await api.post('/auth/demo', { role })).data),
+    []
+  );
+
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout');
@@ -43,8 +49,17 @@ export function AuthProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, isAdmin: user?.role === 'admin', login, register, logout }),
-    [user, loading, login, register, logout]
+    () => ({
+      user,
+      loading,
+      isAdmin: user?.role === 'admin',
+      isDemo: Boolean(user?.isDemo),
+      login,
+      register,
+      demoLogin,
+      logout,
+    }),
+    [user, loading, login, register, demoLogin, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -82,6 +82,15 @@ jobs:
 
           curl -fsS $B/api/flash-sales | jq -e .success > /dev/null || fail "flash sales"; ok "flash sales endpoint"
 
+          # demo mode: one-click login, admin demo must be strictly read-only
+          demo=$(curl -fsS -X POST $B/api/auth/demo -H 'Content-Type: application/json' \
+            -d '{"role":"admin"}' | jq -r .accessToken) || fail "demo login"
+          curl -fsS $B/api/admin/stats -H "Authorization: Bearer $demo" > /dev/null || fail "demo admin read"
+          ok "demo admin can read the dashboard"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/products \
+            -H "Authorization: Bearer $demo" -H 'Content-Type: application/json' -d '{}')
+          [ "$code" = 403 ] || fail "demo admin write gave $code"; ok "demo admin is read-only"
+
           replicas=$(for i in $(seq 12); do curl -fsS $B/api/health | jq -r .instance; done | sort -u | wc -l)
           [ "$replicas" -eq 3 ] || fail "expected 3 replicas, saw $replicas"; ok "load balanced across $replicas API replicas"
 

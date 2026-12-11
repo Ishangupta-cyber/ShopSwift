@@ -1,4 +1,5 @@
 import { Link, Route, Routes } from 'react-router';
+import DemoBanner from './components/DemoBanner';
 import Navbar from './components/Navbar';
 import { RequireAuth } from './components/ui';
 import Auth from './pages/Auth';
@@ -31,6 +32,7 @@ export default function App() {
   return (
     <>
       <Navbar />
+      <DemoBanner />
       <main>
         <Routes>
           <Route path="/" element={<Home />} />

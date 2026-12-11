@@ -3,8 +3,9 @@ import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
 import { getEmailQueue } from '../queues/index.js';
 import { ApiError } from '../utils/ApiError.js';
+import { isDemoAdmin, maskName, maskUser } from '../utils/privacy.js';
 
-export async function getStats(_req, res) {
+export async function getStats(req, res) {
   const [users, products, lowStock, ordersByStatus, revenue, recentOrders] = await Promise.all([
     User.countDocuments(),
     Product.countDocuments({ isActive: true }),
@@ -37,17 +38,17 @@ export async function getStats(_req, res) {
       revenue: Math.round((revenue[0]?.total ?? 0) * 100) / 100,
       statusCounts,
       lowStock,
-      recentOrders,
+      recentOrders: isDemoAdmin(req)
+        ? recentOrders.map((o) => ({ ...o, user: o.user && { ...o.user, name: maskName(o.user.name) } }))
+        : recentOrders,
     },
   });
 }
 
-export async function listUsers(_req, res) {
+export async function listUsers(req, res) {
   const users = await User.find().sort({ createdAt: -1 }).lean();
-  res.json({
-    success: true,
-    users: users.map(({ password, tokenVersion, __v, ...u }) => u),
-  });
+  const clean = users.map(({ password, tokenVersion, __v, ...u }) => u);
+  res.json({ success: true, users: isDemoAdmin(req) ? clean.map(maskUser) : clean });
 }
 
 export async function updateUserRole(req, res) {
