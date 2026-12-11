@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { redisStatus } from './config/redis.js';
 import { errorHandler, notFound } from './middleware/error.js';
+import { apiLimiter } from './middleware/rateLimit.js';
 import adminRoutes from './routes/admin.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import cartRoutes from './routes/cart.routes.js';
@@ -31,6 +32,9 @@ app.get('/api/health', (_req, res) => {
     pid: process.pid,
   });
 });
+
+// after /health, so load balancer health checks are never rate limited
+app.use('/api', apiLimiter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);

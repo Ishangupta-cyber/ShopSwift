@@ -9,8 +9,10 @@
    ```bash
    cd server
    npm run seed -- --fresh --count=50000
-   npm start
+   RATE_LIMIT_ENABLED=false npm start
    ```
+   All k6 traffic comes from a single IP, so turn the rate limiter off for load tests,
+   or every user after the first 300 requests/minute just gets `429`.
 
 ## Run
 

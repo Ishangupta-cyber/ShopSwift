@@ -22,6 +22,10 @@ export const env = {
     enabled: process.env.CACHE_ENABLED !== 'false',
     ttlSeconds: Number(process.env.CACHE_TTL_SECONDS) || 60,
   },
+  rateLimit: {
+    // set to false only for local load tests (all traffic comes from one IP)
+    enabled: process.env.RATE_LIMIT_ENABLED !== 'false',
+  },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET,
     refreshSecret: process.env.JWT_REFRESH_SECRET,
