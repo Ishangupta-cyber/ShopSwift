@@ -1,0 +1,151 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+
+      - name: Server - install and syntax check
+        working-directory: server
+        run: |
+          npm ci --no-audit --no-fund
+          find src -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Client - install and build
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Deploy scripts - shell syntax
+        run: for f in deploy/*.sh; do bash -n "$f"; done
+
+      # Full stack in Docker: Nginx + 3 API replicas + worker + MongoDB + Redis
+      - name: Docker smoke test - start stack
+        run: |
+          {
+            echo "JWT_ACCESS_SECRET=$(openssl rand -hex 32)"
+            echo "JWT_REFRESH_SECRET=$(openssl rand -hex 32)"
+            echo "SEED_ADMIN_PASSWORD=$(openssl rand -hex 12)"
+          } > .env
+          docker compose up -d --build
+          for i in $(seq 60); do
+            curl -fsS http://localhost:8080/api/health > /dev/null 2>&1 && break
+            sleep 2
+          done
+          docker compose run --rm migrate node src/seed.js --fresh || { docker compose logs; exit 1; }
+
+      - name: Docker smoke test - checks through Nginx
+        run: |
+          B=http://localhost:8080
+          # every check must fail the job explicitly: with "set -e", a failing
+          # "[ test ] && echo ok" does NOT stop the script
+          ok()   { echo "✔ $1"; }
+          fail() { echo "✘ $1"; exit 1; }
+
+          curl -fsS $B/api/health | grep -q '"status":"ok"' || fail "health"; ok "health ok"
+          curl -fsS $B/ | grep -q '<div id="root">' || fail "React app"; ok "React app served"
+          curl -fsS -o /dev/null $B/flash-sales || fail "SPA fallback"; ok "SPA route falls back to index.html"
+
+          n=$(curl -fsS "$B/api/products" | jq '.products | length') || fail "products request"
+          [ "$n" -gt 0 ] || fail "no products (got $n)"; ok "products listed ($n)"
+
+          token=$(curl -fsS -X POST $B/api/auth/login -H 'Content-Type: application/json' \
+            -d '{"email":"user@shopswift.dev","password":"user123"}' | jq -r .accessToken) || fail "login request"
+          [ -n "$token" ] && [ "$token" != null ] || fail "login returned no token"; ok "login"
+          curl -fsS $B/api/cart -H "Authorization: Bearer $token" | jq -e .success > /dev/null \
+            || fail "authenticated request"; ok "authenticated request"
+
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/auth/login \
+            -H 'Content-Type: application/json' -d '{"email":"user@shopswift.dev","password":"wrong"}')
+          [ "$code" = 401 ] || fail "wrong password gave $code"; ok "wrong password rejected"
+
+          curl -fsS $B/api/flash-sales | jq -e .success > /dev/null || fail "flash sales"; ok "flash sales endpoint"
+
+          replicas=$(for i in $(seq 12); do curl -fsS $B/api/health | jq -r .instance; done | sort -u | wc -l)
+          [ "$replicas" -eq 3 ] || fail "expected 3 replicas, saw $replicas"; ok "load balanced across $replicas API replicas"
+
+      - name: Docker logs on failure
+        if: failure()
+        run: docker compose logs --tail=80
+
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v
+
+  deploy:
+    name: Deploy to EC2
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://shopswift.duckdns.org
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false   # never interrupt a deploy halfway
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+
+      - name: Build release (Linux build of node_modules + client)
+        run: bash deploy/build-release.sh "$RUNNER_TEMP/release.tgz"
+
+      - name: Configure SSH (dedicated deploy key, pinned host key)
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Upload and deploy (rolling restart, auto-rollback)
+        env:
+          TARGET: ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}
+        run: |
+          SSH="ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          ID="$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
+          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$RUNNER_TEMP/release.tgz" "$TARGET:/tmp/shopswift-$ID.tgz"
+          $SSH "$TARGET" "mkdir -p /tmp/sw-$ID \
+            && tar -xzf /tmp/shopswift-$ID.tgz -C /tmp/sw-$ID ./deploy.sh \
+            && bash /tmp/sw-$ID/deploy.sh /tmp/shopswift-$ID.tgz $ID; s=\$?; rm -rf /tmp/sw-$ID; exit \$s"
+
+      - name: Verify the live site
+        run: |
+          for i in $(seq 10); do
+            if curl -fsS https://shopswift.duckdns.org/api/health | grep -q '"status":"ok"'; then
+              echo "✔ https://shopswift.duckdns.org is healthy"; exit 0
+            fi
+            sleep 3
+          done
+          echo "Live site not healthy"; exit 1
