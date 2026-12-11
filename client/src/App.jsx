@@ -4,10 +4,12 @@ import { RequireAuth } from './components/ui';
 import Auth from './pages/Auth';
 import Cart from './pages/Cart';
 import Checkout from './pages/Checkout';
+import FlashSales from './pages/FlashSales';
 import Home from './pages/Home';
 import OrderDetail from './pages/OrderDetail';
 import Orders from './pages/Orders';
 import ProductDetail from './pages/ProductDetail';
+import AdminFlashSales from './pages/admin/AdminFlashSales';
 import AdminLayout from './pages/admin/AdminLayout';
 import AdminOrders from './pages/admin/AdminOrders';
 import AdminProducts from './pages/admin/AdminProducts';
@@ -33,6 +35,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/product/:slug" element={<ProductDetail />} />
+          <Route path="/flash-sales" element={<FlashSales />} />
           <Route path="/login" element={<Auth mode="login" />} />
           <Route path="/register" element={<Auth mode="register" />} />
           <Route path="/cart" element={<Cart />} />
@@ -46,6 +49,7 @@ export default function App() {
             <Route path="products/new" element={<ProductForm />} />
             <Route path="products/:id" element={<ProductForm />} />
             <Route path="orders" element={<AdminOrders />} />
+            <Route path="flash-sales" element={<AdminFlashSales />} />
             <Route path="users" element={<AdminUsers />} />
           </Route>
 

@@ -22,6 +22,7 @@ export default function Navbar() {
           <NavLink to="/" end>
             Shop
           </NavLink>
+          <NavLink to="/flash-sales" className="flash-link">⚡ Flash Sales</NavLink>
           {user && <NavLink to="/orders">My Orders</NavLink>}
           {isAdmin && <NavLink to="/admin">Admin</NavLink>}
           <NavLink to="/cart" className="cart-link">

@@ -1,7 +1,7 @@
 import { Cart } from '../models/Cart.js';
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
-import { enqueueEmail } from '../queues/emailQueue.js';
+import { enqueueEmail } from '../queues/index.js';
 import { ApiError } from '../utils/ApiError.js';
 
 const FREE_SHIPPING_THRESHOLD = 999;

@@ -2,7 +2,7 @@
 
 A full-stack **MERN e-commerce platform** built with flash sales in mind: high read traffic, limited stock, and many buyers competing for the same items.
 
-> **Status:** Phase 1 (core MERN) and Phase 2 (indexing, caching, load testing) complete. Queues, Docker/Nginx and deployment are on the [roadmap](#roadmap).
+> **Status:** Phases 1–3 complete: core MERN, performance (indexing, caching, load tests) and system design (flash sales, rate limiting, background jobs, live updates). Docker/Nginx and deployment are on the [roadmap](#roadmap).
 
 ## Performance at a glance
 
@@ -15,6 +15,8 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 | **Docs scanned per listing page** | 50,016 | 12 | 0 (cache hit) |
 | **Cache hit rate** | — | — | 97.7% |
 
+**Flash-sale rush:** 500 buyers clicking "Buy now" at the same moment for 50 units → **exactly 50 orders, 0 oversold, 0 errors**, and 0 MongoDB queries from the 450 losing requests ([details](docs/PERFORMANCE.md#4-flash-sale-under-a-rush-k6)).
+
 ## Features
 
 **Shop**
@@ -23,12 +25,16 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 - Persistent server-side cart with stock validation
 - Checkout with shipping address, GST and free-shipping rules
 - Order history, order details, mock card payment, cancellation
+- **⚡ Flash sales:** countdown timers, live "X left" stock bars over WebSockets, one-click buying, per-customer limits
+- Order confirmation and status emails, sent in the background
 
 **Admin panel**
 - Dashboard: revenue, order counts by status, low-stock alerts, recent orders
 - Product management: create, edit, deactivate and reactivate
 - Order management with an enforced status workflow (`pending → paid → shipped → delivered`)
 - User management: promote or demote admins
+- Flash-sale management: schedule sales, reserve stock, cancel; unsold units return to stock automatically
+- Background queue monitoring (`GET /api/admin/queues`)
 
 ## Engineering highlights
 
@@ -42,13 +48,19 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 | Old orders changing when a product is edited | Order items store a snapshot of name, price and image. Products are soft-deleted. |
 | Slow listings at scale | Compound indexes designed with the ESR rule (Equality, Sort, Range) for every listing query, and a weighted text index instead of `$regex`. Measured with `explain()`: 13–19× faster queries, 96% fewer documents examined. |
 | Repeated identical reads | Redis cache-aside with O(1) invalidation through versioned keys, TTL jitter, and request coalescing (50 concurrent cold requests → ~1 DB query). Fails open: if Redis goes down, the API keeps serving from MongoDB. |
+| Thousands of buyers rushing a flash sale | Redis is the gatekeeper: one atomic **Lua script** checks the sale window, per-customer limit and stock, then decrements. Only winners write to MongoDB; losers cost one Redis call. Unsold units are returned by a delayed BullMQ job, backed by a MongoDB sweep, and settlement is idempotent. If Redis loses its data, sale state is rebuilt from orders. |
+| Out-of-order live updates | Every stock change bumps a version in the same Lua script; clients drop stale Socket.io events. The Redis adapter delivers events across API instances. |
+| Brute force and abuse | **Sliding-window rate limiter** in one Lua script on a Redis sorted set (shared clock via Redis `TIME`): 10 login attempts per 15 min per IP+email, 5 sign-ups/hour/IP, 300 req/min/IP, plus per-user limits on checkout and flash claims. |
+| Slow third-party email in the checkout path | Orders enqueue a **BullMQ** job and return immediately. A separate worker sends emails with 5 retries and exponential backoff. Idempotent job IDs prevent duplicates. |
+| CPU hot spot found by profiling | `jsonwebtoken` re-parsed the secret through OpenSSL on every request. Pre-built `KeyObject`s made token verification **19× faster**, and the API is locked to HS256 (blocks alg-confusion attacks). |
 | Bad input | Every body and query is validated with Zod. One central error handler maps Mongoose errors to clean 4xx responses. |
 
 ## Tech stack
 
 - **Frontend:** React 19, React Router 7, Axios, Vite
 - **Backend:** Node.js, Express 5, Mongoose 9, Zod, JWT, bcrypt, Helmet
-- **Database & cache:** MongoDB, Redis (ioredis)
+- **Database & cache:** MongoDB, Redis (ioredis, Lua scripts)
+- **Background jobs & real-time:** BullMQ, Nodemailer, Socket.io (+ Redis adapter)
 - **Testing:** k6 load tests
 
 ## Project structure
@@ -60,29 +72,36 @@ ShopSwift/
 │       ├── api/            # axios instance + token refresh interceptor
 │       ├── context/        # Auth and Cart state
 │       ├── components/     # Navbar, ProductCard, shared UI
-│       └── pages/          # shop pages + admin/ panel
-└── server/                 # Express REST API
-    └── src/
-        ├── config/         # env + db connection
-        ├── models/         # User, Product, Cart, Order
-        ├── controllers/    # business logic
-        ├── routes/         # route definitions
-        ├── middleware/     # auth, validation, errors
-        ├── validators/     # zod schemas
-        ├── utils/cache.js  # Redis cache-aside helpers
-        ├── scripts/        # index sync + query benchmark
-        └── seed.js         # demo data
-├── loadtest/               # k6 load test scripts
-└── docs/PERFORMANCE.md     # benchmark results
+│       ├── pages/          # shop pages + admin/ panel
+│       └── realtime.js     # Socket.io client + versioned live stock
+├── server/                 # Express REST API + worker
+│   └── src/
+│       ├── config/         # env, MongoDB and Redis connections
+│       ├── models/         # User, Product, Cart, Order, FlashSale
+│       ├── controllers/    # request handlers
+│       ├── services/       # flash-sale engine (Lua), mailer
+│       ├── routes/         # route definitions
+│       ├── middleware/     # auth, rate limiting, validation, errors
+│       ├── validators/     # zod schemas
+│       ├── queues/         # BullMQ producers
+│       ├── realtime/       # Socket.io server
+│       ├── emails/         # email templates
+│       ├── utils/cache.js  # Redis cache-aside helpers
+│       ├── scripts/        # index sync + query benchmark
+│       ├── worker.js       # background worker process
+│       └── seed.js         # demo data
+├── loadtest/               # k6 load tests (browsing + flash-sale rush)
+└── docs/PERFORMANCE.md     # benchmark and test results
 ```
 
 ## Getting started
 
-**Prerequisites:** Node.js 20+, MongoDB, and optionally Redis:
+**Prerequisites:** Node.js 20+, MongoDB and Redis:
 ```bash
 docker run -d -p 27017:27017 --name mongo mongo:8
-docker run -d -p 6379:6379 --name redis redis:7     # optional: the API runs without it
+docker run -d -p 6379:6379 --name redis redis:7
 ```
+Without Redis the shop still works (no cache, no rate limiting), but flash sales and background emails need it.
 
 ```bash
 # 1. API
@@ -92,7 +111,11 @@ npm install
 npm run seed -- --fresh     # demo users + products
 npm run dev                 # http://localhost:5000
 
-# 2. Client (new terminal)
+# 2. Worker (new terminal): emails + flash-sale settlement
+cd server
+npm run dev:worker
+
+# 3. Client (new terminal)
 cd client
 npm install
 npm run dev                 # http://localhost:5173
@@ -112,7 +135,9 @@ npm run dev                 # http://localhost:5173
 | `npm run seed -- --fresh --count=50000` | Generates a large catalog |
 | `npm run bench:queries` | Compares `explain()` stats and timings with and without indexes |
 | `npm run indexes:sync` | Creates indexes (run on deploy; autoIndex is off in production) |
-| `k6 run loadtest/products.js` | Load test (see [loadtest/](loadtest/README.md)) |
+| `npm run seed -- --load-users=500` | Creates throwaway buyers for the flash-sale test |
+| `k6 run loadtest/products.js` | Browsing load test (see [loadtest/](loadtest/README.md)) |
+| `k6 run loadtest/flash-sale.js` | 500 buyers rush a 50-unit flash sale |
 
 ## API overview
 
@@ -129,14 +154,18 @@ npm run dev                 # http://localhost:5173
 | GET | `/api/orders/mine` · `/api/orders/:id` | User (owner) / Admin |
 | PATCH | `/api/orders/:id/pay` · `/api/orders/:id/cancel` | User (owner) |
 | GET · PATCH | `/api/orders` · `/api/orders/:id/status` | Admin |
-| GET · PATCH | `/api/admin/stats` · `/api/admin/users` · `/api/admin/users/:id/role` | Admin |
+| GET · PATCH | `/api/admin/stats` · `/api/admin/users` · `/api/admin/users/:id/role` · `/api/admin/queues` | Admin |
+| GET | `/api/flash-sales` · `/api/flash-sales/:id` (with live remaining stock) | Public |
+| POST | `/api/flash-sales/:id/claim` | User |
+| POST · DELETE | `/api/flash-sales` · `/api/flash-sales/:id` (create / cancel) | Admin |
+| WS | `flash:watch` → `flash:stock { saleId, remaining, version }` | Public |
 | GET | `/api/health` (DB + Redis status) | Public |
 
 ## Roadmap
 
 - [x] **Phase 1:** Core MERN: auth, products, cart, orders, admin panel
 - [x] **Phase 2:** Performance: MongoDB compound and text indexes (with `explain()` before/after), Redis cache-aside for products, k6 load tests
-- [ ] **Phase 3:** System design: Redis atomic stock for flash sales, Redis rate limiter, BullMQ worker for emails and invoices, Socket.io live stock
+- [x] **Phase 3:** System design: Redis atomic stock for flash sales, Redis rate limiter, BullMQ worker for emails, Socket.io live stock
 - [ ] **Phase 4:** DevOps: Docker and docker-compose, Nginx reverse proxy and load balancer across 3 API instances
 - [ ] **Phase 5:** Deployment: AWS EC2, HTTPS with Let's Encrypt, GitHub Actions CI/CD
 

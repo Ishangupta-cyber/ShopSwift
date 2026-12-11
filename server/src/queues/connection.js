@@ -15,4 +15,5 @@ export function redisOptionsFromUrl(url = env.redis.url) {
 
 export const QUEUE_NAMES = {
   emails: 'emails',
+  flashSales: 'flash-sales',
 };

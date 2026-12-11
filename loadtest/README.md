@@ -34,4 +34,21 @@ k6 run -e BASE_URL=http://localhost:5000 -e VUS=200 -e DURATION=60s loadtest/pro
 | `DURATION` | `30s` | sustained load phase (plus 10s ramp-up, 5s ramp-down) |
 | `THINK` | `0.5` | max seconds between requests per user (`0` = stress mode) |
 
-The test fails if more than 1% of requests error or if p95 latency is over 200 ms. The custom `cache_hits` metric shows the Redis hit rate, read from the `X-Cache` response header.
+## Flash-sale rush test
+
+`flash-sale.js` creates a sale of `UNITS` units and makes `BUYERS` users click "Buy now" at the same moment. It fails unless exactly `UNITS` orders are created, with zero unexpected errors.
+
+```bash
+# inside server/: create 500 throwaway buyers (load1..load500@shopswift.dev / loadtest)
+npm run seed -- --fresh --load-users=500
+RATE_LIMIT_ENABLED=false npm start
+npm run worker            # optional: sends the confirmation emails
+
+# from the repo root
+k6 run loadtest/flash-sale.js
+k6 run -e BUYERS=1000 -e UNITS=100 loadtest/flash-sale.js
+```
+
+## Thresholds
+
+`products.js` fails if more than 1% of requests error or if p95 latency is over 200 ms. The custom `cache_hits` metric shows the Redis hit rate, read from the `X-Cache` response header.

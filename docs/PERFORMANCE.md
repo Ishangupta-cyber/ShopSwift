@@ -85,3 +85,61 @@ npm start                                       # with REDIS_URL set (or CACHE_E
 k6 run loadtest/products.js                     # realistic traffic (run from the repo root)
 k6 run -e THINK=0 -e VUS=50 loadtest/products.js  # capacity test
 ```
+
+## 4. Flash sale under a rush (k6)
+
+Script: [`loadtest/flash-sale.js`](../loadtest/flash-sale.js). An admin creates a sale of **50 units**; **500 buyers** log in during the seconds before it opens, then all click "Buy now" within the same ~100 ms. Every winner immediately tries to buy a second unit.
+
+| Check | Result |
+|---|---|
+| Orders created | **50 of 50**: exactly the units on sale, never more |
+| Distinct buyers among winners | **50** (per-customer limit of 1 held) |
+| Losers | **450 × `409 Sold out!`** |
+| Winners trying to buy twice | **50 of 50 blocked** by the per-customer limit |
+| Errors (5xx / unexpected) | **0** |
+| Units left at the end | **0** |
+| MongoDB queries from the 450 losing requests | **0**: Redis rejects them before MongoDB is ever touched |
+
+Verified independently in MongoDB after the test: 50 orders, 50 units, 50 distinct users.
+
+### How it works
+
+- **Atomic claim in Redis (Lua).** One script checks the sale window (using Redis `TIME`), the per-customer limit and the stock, then decrements. Redis runs scripts one at a time, so concurrent buyers are serialized without locks, and the sale can never oversell.
+- **Only winners reach MongoDB.** The claim route uses stateless JWT auth (no user lookup), so a rejected request costs one Redis call. A failed order write releases the units back with a compensating script.
+- **Inventory is carved out up front.** Creating a sale moves its units out of normal stock with an atomic conditional update, so the regular shop and the sale can't sell the same unit.
+- **Settlement.** A delayed BullMQ job returns unsold units after the sale ends. Because delayed jobs live in Redis, the worker also sweeps MongoDB every minute for ended, unsettled sales. Settlement uses a compare-and-set on `settledAt`, so it runs exactly once.
+- **Redis data loss is survivable.** Sale state is rebuilt from MongoDB orders on startup or on the first claim. Tested by wiping Redis mid-sale: the remaining stock and each buyer's purchase count were restored correctly.
+- **Live stock with versions.** Every stock change increments a version in the same Lua script. Socket.io events carry it, and clients ignore anything older. Without it, concurrent purchases produced out-of-order updates (observed: `5,3,2,1,0,4`, ending on a stale "4 left"). The Redis adapter delivers events across API instances (tested: purchase on instance A → update on a client connected to instance B).
+
+### Claim latency, and a profiling win
+
+| | Median | p95 | p99 |
+|---|---|---|---|
+| First run | 2,354 ms | 2,861 ms | 2,936 ms |
+| After the JWT fix | **1,083 ms** | **1,376 ms** | **1,480 ms** |
+
+A CPU profile taken during the rush showed **a third of the server's time inside `jsonwebtoken`**. Given a plain-string secret, the library first tries to parse it as a PEM public key (a failing OpenSSL call) before falling back to HMAC. Passing a pre-built `KeyObject` made token verification **19× faster (1.54 ms → 0.079 ms)**. This affects every authenticated request in the API, not just flash sales.
+
+**Known limit:** p95 is still above the 500 ms target. All 500 requests land on **one** Node.js process within ~100 ms on a Windows laptop (where even `/health` costs ~1.2 ms of CPU per request), so they queue. Phase 4 runs several API instances behind Nginx, on Linux containers, and this test will be re-run there.
+
+## 5. Rate limiting
+
+A sliding-window limiter in one atomic Lua script on a Redis sorted set (`server/src/middleware/rateLimit.js`), using Redis `TIME` so every API instance shares one clock and counter. Verified under concurrency:
+
+| Test | Result |
+|---|---|
+| 30 simultaneous wrong-password logins for one account (limit 10 / 15 min) | exactly **10 reached the password check, 20 got `429`** |
+| A different account from the same IP right after | still allowed (key is IP + email) |
+| 20 simultaneous sign-ups from one IP (limit 5 / hour) | exactly **5 created, 15 got `429`** |
+| Redis stopped | requests allowed (fails open), warning logged once |
+
+## 6. Background jobs (BullMQ)
+
+| Test | Result |
+|---|---|
+| Order placed with the worker running | email sent by the worker; checkout returned in ~50 ms |
+| Worker stopped, order placed | job waited in Redis; delivered as soon as the worker restarted |
+| SMTP server unreachable | retried with exponential backoff (2s, 4s, 8s…), up to 5 attempts |
+| Redis down during checkout | order still succeeded; the email was logged as not queued |
+
+**Known limit:** if Redis is down at the moment an order is placed, that confirmation email is lost (it is logged). Guaranteed delivery would need the *outbox pattern*: write the job to MongoDB in the same transaction as the order, then relay it to the queue.

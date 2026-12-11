@@ -11,6 +11,7 @@ import { apiLimiter } from './middleware/rateLimit.js';
 import adminRoutes from './routes/admin.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import cartRoutes from './routes/cart.routes.js';
+import flashSaleRoutes from './routes/flashSale.routes.js';
 import orderRoutes from './routes/order.routes.js';
 import productRoutes from './routes/product.routes.js';
 
@@ -41,6 +42,7 @@ app.use('/api/products', productRoutes);
 app.use('/api/cart', cartRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/flash-sales', flashSaleRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

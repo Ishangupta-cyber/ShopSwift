@@ -161,6 +161,33 @@ textarea.input { resize: vertical; }
 .stat strong { font-size: 1.6rem; }
 .status-strip { display: flex; flex-wrap: wrap; gap: 1.25rem; margin-top: 1rem; }
 
+/* flash sales */
+.flash-link { color: var(--danger) !important; font-weight: 700 !important; }
+.flash-hero h1 { color: var(--danger); }
+.address-bar { padding: 0.9rem 1.25rem; margin-bottom: 1.25rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.address-form { padding: 0; width: 100%; }
+.flash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1.25rem; }
+.flash-card { overflow: hidden; }
+.flash-card.live { border-color: #fca5a5; box-shadow: 0 0 0 2px #fee2e2; }
+.flash-card.ended { opacity: 0.6; }
+.flash-card .product-name { color: var(--text); display: block; }
+.flash-status { display: flex; align-items: center; gap: 0.5rem; min-height: 1.5rem; }
+.live-dot { background: var(--danger); color: #fff; font-size: 0.7rem; font-weight: 800; padding: 0.1rem 0.45rem; border-radius: 4px; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.55; } }
+.flash-price { display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.6rem; }
+.flash-price strong { font-size: 1.4rem; color: var(--danger); }
+.stock-bar { height: 8px; background: #fee2e2; border-radius: 999px; overflow: hidden; }
+.stock-bar div { height: 100%; background: linear-gradient(90deg, #f97316, var(--danger)); transition: width 0.4s ease; }
+.flash-card .buy-row { margin: 0.75rem 0 0; }
+.status-flash-upcoming { background: #e0e7ff; color: #3730a3; }
+.status-flash-live { background: #fee2e2; color: #991b1b; }
+.status-flash-ended { background: #f3f4f6; color: #374151; }
+.status-flash-cancelled { background: #f3f4f6; color: #9ca3af; }
+.picker { position: relative; }
+.picker-results { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; padding: 0.3rem; display: flex; flex-direction: column; }
+.picker-results button { display: flex; justify-content: space-between; gap: 1rem; background: none; border: 0; padding: 0.55rem 0.7rem; border-radius: 6px; cursor: pointer; font: inherit; text-align: left; }
+.picker-results button:hover { background: var(--bg); }
+
 @media (max-width: 860px) {
   .filters { grid-template-columns: 1fr 1fr; }
   .filters input[type='search'] { grid-column: span 2; }

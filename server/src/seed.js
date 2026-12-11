@@ -3,11 +3,14 @@
  *   npm run seed            -> seed (keeps existing data)
  *   npm run seed -- --fresh -> wipe users/products/carts/orders first
  *   npm run seed -- --count=50000 -> generate extra products (for benchmarks / load tests)
+ *   npm run seed -- --load-users=500 -> load-test buyers load1..load500@shopswift.dev / loadtest
  */
+import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
 import { closeRedis, connectRedis } from './config/redis.js';
 import { Cart } from './models/Cart.js';
+import { FlashSale } from './models/FlashSale.js';
 import { Order } from './models/Order.js';
 import { CATEGORIES, Product, slugify } from './models/Product.js';
 import { User } from './models/User.js';
@@ -16,6 +19,7 @@ import { invalidate } from './utils/cache.js';
 const args = process.argv.slice(2);
 const fresh = args.includes('--fresh');
 const extraCount = Number(args.find((a) => a.startsWith('--count='))?.split('=')[1] || 0);
+const loadUsers = Number(args.find((a) => a.startsWith('--load-users='))?.split('=')[1] || 0);
 
 const img = (seed) => `https://picsum.photos/seed/${seed}/600/600`;
 
@@ -78,7 +82,13 @@ async function seed() {
   await connectDB();
 
   if (fresh) {
-    await Promise.all([User.deleteMany(), Product.deleteMany(), Cart.deleteMany(), Order.deleteMany()]);
+    await Promise.all([
+      User.deleteMany(),
+      Product.deleteMany(),
+      Cart.deleteMany(),
+      Order.deleteMany(),
+      FlashSale.deleteMany(),
+    ]);
     console.log('Cleared existing data');
   }
 
@@ -88,6 +98,21 @@ async function seed() {
   ];
   for (const u of users) {
     if (!(await User.exists({ email: u.email }))) await User.create(u);
+  }
+
+  if (loadUsers > 0) {
+    // low bcrypt cost ONLY for these throwaway load-test accounts, so 500 logins
+    // don't spend a minute hashing; real users always get cost 12 via the model hook
+    const hash = await bcrypt.hash('loadtest', 4);
+    const ops = Array.from({ length: loadUsers }, (_, i) => ({
+      updateOne: {
+        filter: { email: `load${i + 1}@shopswift.dev` },
+        update: { $setOnInsert: { name: `Load User ${i + 1}`, password: hash, role: 'user' } },
+        upsert: true,
+      },
+    }));
+    const r = await User.bulkWrite(ops, { ordered: false });
+    console.log(`Load-test users: ${r.upsertedCount} created (load1..load${loadUsers}@shopswift.dev / loadtest)`);
   }
 
   const products = [...baseProducts.map(makeProduct), ...generateProducts(extraCount, baseProducts.length)];

@@ -1,16 +1,20 @@
 /**
  * Background worker: a separate process from the API (npm run worker).
+ * Runs email jobs and flash-sale settlement jobs.
  * Scale it independently: run more workers when the queue backs up.
  */
 import { UnrecoverableError, Worker } from 'bullmq';
 import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
+import { closeRedis, connectRedis } from './config/redis.js';
 import { env } from './config/env.js';
 import { orderConfirmationEmail, orderStatusEmail } from './emails/templates.js';
 import { Order } from './models/Order.js';
 import './models/User.js'; // registers the model used by populate()
 import { QUEUE_NAMES, redisOptionsFromUrl } from './queues/connection.js';
+import { settleOverdueSales, settleSale } from './services/flashSale.service.js';
 import { sendMail } from './services/mailer.js';
+import { invalidate } from './utils/cache.js';
 
 if (!env.redis.url) {
   console.error('REDIS_URL is required to run the worker');
@@ -35,8 +39,31 @@ async function processEmail(job) {
   return { to: order.user.email, subject: email.subject };
 }
 
+async function processFlashSale(job) {
+  if (job.name !== 'settle') throw new UnrecoverableError(`Unknown flash-sale job: ${job.name}`);
+  const result = await settleSale(job.data.saleId);
+  if (!result.alreadySettled) await invalidate('products'); // product stock changed
+  return result;
+}
+
+const SWEEP_EVERY_MS = 60 * 1000;
+const SETTLE_GRACE_MS = 30 * 1000; // same grace as the API's scheduled settlement
+
+async function sweepFlashSales() {
+  try {
+    const settled = await settleOverdueSales(SETTLE_GRACE_MS);
+    for (const r of settled.filter((x) => !x.alreadySettled)) {
+      console.log(`✔ sweep settled flash sale ${r.saleId}: ${r.sold} sold, ${r.unsold} returned to stock`);
+    }
+    if (settled.length) await invalidate('products');
+  } catch (err) {
+    console.warn('Flash-sale sweep failed:', err.message);
+  }
+}
+
 async function start() {
   await connectDB();
+  await connectRedis(); // for cache invalidation after settlement
 
   const worker = new Worker(QUEUE_NAMES.emails, processEmail, {
     connection: { ...redisOptionsFromUrl(), maxRetriesPerRequest: null }, // required by BullMQ workers
@@ -44,7 +71,20 @@ async function start() {
     limiter: { max: 10, duration: 1000 }, // stay under the email provider's rate limit
   });
 
-  worker.on('ready', () => console.log(`Email worker ready (pid ${process.pid})`));
+  const flashWorker = new Worker(QUEUE_NAMES.flashSales, processFlashSale, {
+    connection: { ...redisOptionsFromUrl(), maxRetriesPerRequest: null },
+    concurrency: 2,
+  });
+  flashWorker.on('completed', (job, r) =>
+    console.log(
+      r.alreadySettled
+        ? `✔ flash sale ${job.data.saleId} already settled`
+        : `✔ flash sale ${job.data.saleId} settled: ${r.sold} sold, ${r.unsold} returned to stock`
+    )
+  );
+  flashWorker.on('failed', (job, err) => console.warn(`✖ settle ${job?.data.saleId} failed: ${err.message}`));
+
+  worker.on('ready', () => console.log(`Worker ready (pid ${process.pid})`));
   worker.on('completed', (job, result) =>
     console.log(`✔ ${job.name} #${job.id} -> ${result.to}`)
   );
@@ -54,10 +94,14 @@ async function start() {
   });
   worker.on('error', (err) => console.error('Worker error:', err.message));
 
+  await sweepFlashSales(); // catch up on anything missed while the worker was down
+  const sweepTimer = setInterval(sweepFlashSales, SWEEP_EVERY_MS);
+
   const shutdown = async (signal) => {
     console.log(`${signal} received, finishing active jobs...`);
-    await worker.close(); // waits for in-progress jobs
-    await mongoose.connection.close();
+    clearInterval(sweepTimer);
+    await Promise.all([worker.close(), flashWorker.close()]); // waits for in-progress jobs
+    await Promise.allSettled([mongoose.connection.close(), closeRedis()]);
     process.exit(0);
   };
   process.on('SIGINT', shutdown);

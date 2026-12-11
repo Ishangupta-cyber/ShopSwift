@@ -30,6 +30,7 @@ const orderSchema = new mongoose.Schema(
       phone: { type: String, required: true },
     },
     paymentMethod: { type: String, enum: ['COD', 'CARD'], default: 'COD' },
+    flashSale: { type: mongoose.Schema.Types.ObjectId, ref: 'FlashSale' },
     itemsPrice: { type: Number, required: true },
     shippingPrice: { type: Number, required: true },
     taxPrice: { type: Number, required: true },
@@ -46,6 +47,8 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ user: 1, createdAt: -1 });
 // admin orders list filtered by status, newest first
 orderSchema.index({ status: 1, createdAt: -1 });
+// rebuilding flash-sale state from orders (sparse: most orders aren't flash orders)
+orderSchema.index({ flashSale: 1 }, { sparse: true });
 // admin orders list without a filter + recent orders on the dashboard
 orderSchema.index({ createdAt: -1 });
 

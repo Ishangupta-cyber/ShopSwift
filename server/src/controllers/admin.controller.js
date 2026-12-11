@@ -1,7 +1,7 @@
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
-import { getEmailQueue } from '../queues/emailQueue.js';
+import { getEmailQueue } from '../queues/index.js';
 import { ApiError } from '../utils/ApiError.js';
 
 export async function getStats(_req, res) {

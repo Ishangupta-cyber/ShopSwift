@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
 import { verifyAccessToken } from '../utils/tokens.js';
@@ -18,6 +19,25 @@ export async function protect(req, _res, next) {
   if (!user) throw ApiError.unauthorized('User no longer exists');
 
   req.user = user;
+  next();
+}
+
+/**
+ * Stateless auth for hot paths (flash-sale claims): trusts the signed JWT and skips the
+ * MongoDB user lookup, so a burst of buyers costs zero database queries until Redis has
+ * picked the winners. Trade-off: a user deleted within the access token's lifetime
+ * (15 min) could still claim. Acceptable for this route; protect() is used everywhere else.
+ */
+export function protectStateless(req, _res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token) throw ApiError.unauthorized();
+  try {
+    const payload = verifyAccessToken(token);
+    req.user = { _id: new mongoose.Types.ObjectId(payload.sub), role: payload.role };
+  } catch {
+    throw ApiError.unauthorized('Access token invalid or expired');
+  }
   next();
 }
 

@@ -8,6 +8,7 @@ export default function AdminLayout() {
         <NavLink to="/admin" end>Dashboard</NavLink>
         <NavLink to="/admin/products">Products</NavLink>
         <NavLink to="/admin/orders">Orders</NavLink>
+        <NavLink to="/admin/flash-sales">Flash Sales</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
       </aside>
       <section className="admin-main">
