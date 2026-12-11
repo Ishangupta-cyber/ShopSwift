@@ -143,3 +143,41 @@ A sliding-window limiter in one atomic Lua script on a Redis sorted set (`server
 | Redis down during checkout | order still succeeded; the email was logged as not queued |
 
 **Known limit:** if Redis is down at the moment an order is placed, that confirmation email is lost (it is logged). Guaranteed delivery would need the *outbox pattern*: write the job to MongoDB in the same transaction as the order, then relay it to the queue.
+
+## 7. Containers and horizontal scaling (Phase 4)
+
+The full stack in Docker (`docker compose up`): Nginx in front of N API replicas, plus MongoDB, Redis and the worker. **k6 itself runs as a container on the same Docker network** and goes through Nginx (`http://web:8080`), like real traffic. Same laptop as before: everything (databases, Nginx, API replicas *and* k6) shares 12 CPUs inside Docker Desktop's Linux VM.
+
+### Scaling the API: 1 → 3 → 6 replicas
+
+| API replicas | Browse capacity (50 users, no think time) | Browse p95 | Flash rush claim p95 (500 buyers, 50 units) | Flash correctness |
+|---|---|---|---|---|
+| 1 | 1,008 req/s | 58.3 ms | 1,050 ms | 50 won · 450 sold out · 0 errors |
+| 3 | **1,787 req/s** (1.8×) | **33.1 ms** | **648 ms** | 50 won · 450 sold out · 0 errors |
+| 6 | 1,909 req/s (1.9×) | 42.5 ms | **516 ms** | 50 won · 450 sold out · 0 errors |
+
+- Correctness doesn't depend on the number of instances: every run produced exactly 50 orders. All replicas claim through the same Redis Lua script, and the rate limiter and cache are shared through Redis too.
+- Scaling flattens after 3 replicas because the **machine** becomes the bottleneck, not the code: MongoDB, Redis, Nginx and k6 compete for the same 12 CPUs. On separate servers, each replica would add close to its full capacity.
+- The flash-sale claim p95 went **2,861 ms → 516 ms** over Phases 3–4: Windows-native single process → JWT fix (1,376 ms) → Linux container (1,050 ms) → 6 replicas (516 ms). The 500 ms target is not quite met on this laptop.
+
+### Failover: a replica dies under load
+
+100 shoppers browsing for 30 s; one of 3 API containers was killed with `SIGKILL` halfway through.
+
+| Requests | Failed | p95 |
+|---|---|---|
+| 14,837 | **0** | 7.2 ms |
+
+Nginx logged the requests that were in flight on the dead instance (`connection reset by peer`, `connection refused`), retried them on a healthy replica (`proxy_next_upstream`), and marked the instance down. Only idempotent requests are retried, so a failover can never place an order twice.
+
+A crash *inside* a container (Node process killed) was restarted by Docker automatically and was **healthy again in ~7 s**.
+
+### Findings while building it
+
+| Problem | Cause | Fix |
+|---|---|---|
+| A server that couldn't bind its port kept running and looked healthy | **Express 5** passes `listen` errors to the callback instead of throwing; the callback ignored its argument | Exit with code 1 on a listen error, so Docker restarts it |
+| Graceful shutdown could take up to 65 s (Docker kills after 10 s) | Keep-alive connections (65 s, set for the load balancer) held `server.close()` open | `closeIdleConnections()` plus an 8 s forced-exit safety net. Measured `docker stop`: **0.9 s, exit code 0** |
+| Socket.io polling failed with `400 Session ID unknown` behind Nginx | `hash $remote_addr consistent` places servers on its ring by **name**, and all replicas share one name (`api:5000`). Measured 0/30 sessions kept on one instance | `ip_hash`: **30/30** |
+| A Redis restart wiped flash-sale state and queued jobs (Phase 3) | No persistence | Redis AOF (`appendfsync everysec`). Verified: stock and buyer list survived a restart mid-sale |
+| Flash-sale indexes never created in production | The new model was missing from `indexes:sync` | Added; the `migrate` job now creates them before the API starts |

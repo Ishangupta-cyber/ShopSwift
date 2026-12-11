@@ -49,6 +49,21 @@ k6 run loadtest/flash-sale.js
 k6 run -e BUYERS=1000 -e UNITS=100 loadtest/flash-sale.js
 ```
 
+## Run k6 inside Docker (recommended with docker compose)
+
+Running k6 on the same Docker network avoids measuring the host-to-VM networking layer. Traffic goes through Nginx like a real user's:
+
+```bash
+# in .env: RATE_LIMIT_ENABLED=false, then: docker compose up -d
+docker compose run --rm migrate node src/seed.js --fresh --count=50000 --load-users=500
+docker run --rm --network shopswift_default -v "$PWD/loadtest:/scripts:ro" \
+  grafana/k6 run -e BASE_URL=http://web:8080 /scripts/products.js
+docker run --rm --network shopswift_default -v "$PWD/loadtest:/scripts:ro" \
+  grafana/k6 run -e BASE_URL=http://web:8080 /scripts/flash-sale.js
+```
+
+Change the number of API instances with `docker compose up -d --scale api=6`. Nginx picks up the new replicas within 10 seconds.
+
 ## Thresholds
 
 `products.js` fails if more than 1% of requests error or if p95 latency is over 200 ms. The custom `cache_hits` metric shows the Redis hit rate, read from the `X-Cache` response header.

@@ -2,7 +2,37 @@
 
 A full-stack **MERN e-commerce platform** built with flash sales in mind: high read traffic, limited stock, and many buyers competing for the same items.
 
-> **Status:** Phases 1–3 complete: core MERN, performance (indexing, caching, load tests) and system design (flash sales, rate limiting, background jobs, live updates). Docker/Nginx and deployment are on the [roadmap](#roadmap).
+> **Status:** Phases 1–4 complete: core MERN, performance (indexing, caching, load tests), system design (flash sales, rate limiting, background jobs, live updates) and DevOps (Docker, Nginx load balancing across API replicas). Cloud deployment is next on the [roadmap](#roadmap).
+
+## Quick start (Docker)
+
+```bash
+cp .env.example .env              # set your own JWT secrets
+docker compose up -d --build      # MongoDB, Redis, 3 API replicas, worker, Nginx
+docker compose run --rm migrate node src/seed.js --fresh    # demo data
+```
+Open **http://localhost:8080** and log in as `admin@shopswift.dev` / `admin123`.
+
+## Architecture
+
+```
+                         ┌──────────────────────────────────────────┐
+  Browser ──:8080──▶     │  Nginx (web)                             │
+                         │  • React build, gzip, immutable assets   │
+                         │  • /api      → least_conn + keepalive    │
+                         │  • /socket.io → ip_hash (sticky) + WS    │
+                         └──────┬───────────────┬───────────────┬───┘
+                                ▼               ▼               ▼
+                            API #1          API #2          API #3     (Express, stateless,
+                                └───────┬───────┴───────┬───────┘       scale with --scale api=N)
+                                        ▼               ▼
+                     MongoDB (source of truth)    Redis (AOF): cache · rate limits ·
+                     orders, products, users      flash-sale stock (Lua) · BullMQ ·
+                                        ▲         Socket.io adapter
+                                        │               ▲
+                                        └──── Worker ───┘   emails · flash-sale settlement
+```
+Every API replica is stateless: sessions are JWTs, while counters, cache and live-event fan-out live in Redis. That's why adding replicas needs no code changes.
 
 ## Performance at a glance
 
@@ -16,6 +46,8 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 | **Cache hit rate** | — | — | 97.7% |
 
 **Flash-sale rush:** 500 buyers clicking "Buy now" at the same moment for 50 units → **exactly 50 orders, 0 oversold, 0 errors**, and 0 MongoDB queries from the 450 losing requests ([details](docs/PERFORMANCE.md#4-flash-sale-under-a-rush-k6)).
+
+**Horizontal scaling (Docker, through Nginx):** 1 → 3 API replicas raised browsing capacity from 1,008 to **1,787 req/s**. Killing a replica mid-traffic: **0 of 14,837 requests failed** ([details](docs/PERFORMANCE.md#7-containers-and-horizontal-scaling-phase-4)).
 
 ## Features
 
@@ -53,6 +85,8 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 | Brute force and abuse | **Sliding-window rate limiter** in one Lua script on a Redis sorted set (shared clock via Redis `TIME`): 10 login attempts per 15 min per IP+email, 5 sign-ups/hour/IP, 300 req/min/IP, plus per-user limits on checkout and flash claims. |
 | Slow third-party email in the checkout path | Orders enqueue a **BullMQ** job and return immediately. A separate worker sends emails with 5 retries and exponential backoff. Idempotent job IDs prevent duplicates. |
 | CPU hot spot found by profiling | `jsonwebtoken` re-parsed the secret through OpenSSL on every request. Pre-built `KeyObject`s made token verification **19× faster**, and the API is locked to HS256 (blocks alg-confusion attacks). |
+| An instance crashing under load | Nginx retries in-flight idempotent requests on a healthy replica and takes the dead one out of rotation; Docker restarts crashed containers. Health checks return 503 when MongoDB is unreachable, so a broken instance stops getting traffic. |
+| Zero-surprise containers | Multi-stage images running as non-root, graceful `SIGTERM` shutdown in under 1 s, Redis AOF persistence, an index `migrate` job before the API starts, and only Nginx exposed to the host. |
 | Bad input | Every body and query is validated with Zod. One central error handler maps Mongoose errors to clean 4xx responses. |
 
 ## Tech stack
@@ -61,20 +95,22 @@ Measured with k6 on 50,000 products, one Node.js process ([full report](docs/PER
 - **Backend:** Node.js, Express 5, Mongoose 9, Zod, JWT, bcrypt, Helmet
 - **Database & cache:** MongoDB, Redis (ioredis, Lua scripts)
 - **Background jobs & real-time:** BullMQ, Nodemailer, Socket.io (+ Redis adapter)
-- **Testing:** k6 load tests
+- **DevOps:** Docker (multi-stage, non-root), docker-compose, Nginx (load balancing, WebSockets, caching)
+- **Testing:** k6 load tests (also run inside Docker)
 
 ## Project structure
 
 ```
 ShopSwift/
-├── client/                 # React + Vite SPA
+├── docker-compose.yml      # full stack: mongo, redis, migrate, api ×3, worker, web
+├── client/                 # React + Vite SPA (Dockerfile + nginx.conf = the edge)
 │   └── src/
 │       ├── api/            # axios instance + token refresh interceptor
 │       ├── context/        # Auth and Cart state
 │       ├── components/     # Navbar, ProductCard, shared UI
 │       ├── pages/          # shop pages + admin/ panel
 │       └── realtime.js     # Socket.io client + versioned live stock
-├── server/                 # Express REST API + worker
+├── server/                 # Express REST API + worker (one Dockerfile for both)
 │   └── src/
 │       ├── config/         # env, MongoDB and Redis connections
 │       ├── models/         # User, Product, Cart, Order, FlashSale
@@ -94,7 +130,7 @@ ShopSwift/
 └── docs/PERFORMANCE.md     # benchmark and test results
 ```
 
-## Getting started
+## Local development (without Docker)
 
 **Prerequisites:** Node.js 20+, MongoDB and Redis:
 ```bash
@@ -166,7 +202,7 @@ npm run dev                 # http://localhost:5173
 - [x] **Phase 1:** Core MERN: auth, products, cart, orders, admin panel
 - [x] **Phase 2:** Performance: MongoDB compound and text indexes (with `explain()` before/after), Redis cache-aside for products, k6 load tests
 - [x] **Phase 3:** System design: Redis atomic stock for flash sales, Redis rate limiter, BullMQ worker for emails, Socket.io live stock
-- [ ] **Phase 4:** DevOps: Docker and docker-compose, Nginx reverse proxy and load balancer across 3 API instances
+- [x] **Phase 4:** DevOps: Docker and docker-compose, Nginx reverse proxy and load balancer across 3 API instances
 - [ ] **Phase 5:** Deployment: AWS EC2, HTTPS with Let's Encrypt, GitHub Actions CI/CD
 
 ## License
