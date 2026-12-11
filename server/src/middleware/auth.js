@@ -21,6 +21,20 @@ export async function protect(req, _res, next) {
   next();
 }
 
+/** Attaches req.user when a valid token is sent, but never blocks the request. */
+export async function optionalAuth(req, _res, next) {
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    try {
+      const payload = verifyAccessToken(header.slice(7));
+      req.user = await User.findById(payload.sub);
+    } catch {
+      // ignore invalid tokens on public routes
+    }
+  }
+  next();
+}
+
 export function adminOnly(req, _res, next) {
   if (req.user?.role !== 'admin') throw ApiError.forbidden('Admin access required');
   next();
