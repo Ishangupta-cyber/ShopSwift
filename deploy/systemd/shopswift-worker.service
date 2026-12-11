@@ -1,0 +1,25 @@
+[Unit]
+Description=ShopSwift background worker (emails, flash-sale settlement)
+After=network-online.target shopswift-redis.service
+Wants=network-online.target shopswift-redis.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/srv/shopswift/current/server
+EnvironmentFile=/srv/shopswift/shared/.env
+Environment=NODE_ENV=production
+ExecStart=/opt/node/bin/node --max-old-space-size=128 src/worker.js
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+MemoryMax=220M
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

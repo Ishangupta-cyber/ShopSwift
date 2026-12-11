@@ -92,8 +92,13 @@ async function seed() {
     console.log('Cleared existing data');
   }
 
+  // never create a publicly documented admin password on a real deployment
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD || 'admin123';
+  if (process.env.NODE_ENV === 'production' && !process.env.SEED_ADMIN_PASSWORD) {
+    throw new Error('Set SEED_ADMIN_PASSWORD when seeding a production database');
+  }
   const users = [
-    { name: 'Admin', email: 'admin@shopswift.dev', password: 'admin123', role: 'admin' },
+    { name: 'Admin', email: 'admin@shopswift.dev', password: adminPassword, role: 'admin' },
     { name: 'Demo User', email: 'user@shopswift.dev', password: 'user123', role: 'user' },
   ];
   for (const u of users) {
@@ -130,7 +135,9 @@ async function seed() {
   await connectRedis();
   await invalidate('products'); // don't serve the old catalog from cache
 
-  console.log(`Users ready: admin@shopswift.dev / admin123, user@shopswift.dev / user123`);
+  console.log(
+    `Users ready: admin@shopswift.dev / ${process.env.SEED_ADMIN_PASSWORD ? '(SEED_ADMIN_PASSWORD)' : 'admin123'}, user@shopswift.dev / user123`
+  );
   console.log(`Products inserted: ${inserted} (total ${await Product.countDocuments()})`);
 }
 

@@ -1,0 +1,28 @@
+# One API instance per port: shopswift-api@5001, shopswift-api@5002, ...
+[Unit]
+Description=ShopSwift API (port %i)
+After=network-online.target shopswift-redis.service
+Wants=network-online.target shopswift-redis.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/srv/shopswift/current/server
+EnvironmentFile=/srv/shopswift/shared/.env
+Environment=NODE_ENV=production PORT=%i
+# small heap: this host has <1 GB RAM shared with another app
+ExecStart=/opt/node/bin/node --max-old-space-size=160 src/server.js
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=10
+MemoryMax=280M
+
+# hardening: the app never writes to disk
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
