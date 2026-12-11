@@ -1,5 +1,7 @@
+import { env } from '../config/env.js';
 import { Product, slugify } from '../models/Product.js';
 import { ApiError } from '../utils/ApiError.js';
+import { cached, invalidate, keyFrom } from '../utils/cache.js';
 
 const SORTS = {
   newest: { createdAt: -1 },
@@ -8,9 +10,29 @@ const SORTS = {
   rating: { rating: -1 },
 };
 
+const CACHE_NS = 'products';
+
+/*
+ * Caching notes:
+ * - Admins always bypass the cache: the admin panel must see fresh data and hidden products.
+ * - Stock shown in cached responses can be up to CACHE_TTL_SECONDS old. That is safe:
+ *   cart and checkout always check stock against MongoDB (atomic reservation).
+ *   Orders don't invalidate the cache, otherwise a flash sale would wipe it on every purchase.
+ */
+async function fromCache(req, res, key, ttl, loader) {
+  if (req.user?.role === 'admin') {
+    res.set('X-Cache', 'BYPASS');
+    return loader();
+  }
+  const { value, status } = await cached(CACHE_NS, key, ttl, loader);
+  res.set('X-Cache', status);
+  return value;
+}
+
 export async function listProducts(req, res) {
-  const { keyword, category, minPrice, maxPrice, sort, page, limit, includeInactive } =
-    req.validatedQuery;
+  const q = req.validatedQuery;
+  const keyword = q.keyword?.toLowerCase(); // text search is case-insensitive: better hit rate
+  const { category, minPrice, maxPrice, sort, page, limit, includeInactive } = q;
 
   const filter = {};
   const isAdmin = req.user?.role === 'admin';
@@ -24,26 +46,31 @@ export async function listProducts(req, res) {
   // text index search (word/stem based) instead of a regex that cannot use an index
   if (keyword) filter.$text = { $search: keyword };
 
-  const [products, total] = await Promise.all([
-    Product.find(filter)
-      .sort(SORTS[sort])
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean(),
-    Product.countDocuments(filter),
-  ]);
-
-  res.json({
-    success: true,
-    products,
-    pagination: { page, limit, total, pages: Math.ceil(total / limit) || 1 },
+  const key = `list:${keyFrom({ keyword, category, minPrice, maxPrice, sort, page, limit })}`;
+  const data = await fromCache(req, res, key, env.cache.ttlSeconds, async () => {
+    const [products, total] = await Promise.all([
+      Product.find(filter)
+        .sort(SORTS[sort])
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Product.countDocuments(filter),
+    ]);
+    return {
+      products,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) || 1 },
+    };
   });
+
+  res.json({ success: true, ...data });
 }
 
 export async function getProduct(req, res) {
   const { idOrSlug } = req.params;
   const query = /^[a-f\d]{24}$/i.test(idOrSlug) ? { _id: idOrSlug } : { slug: idOrSlug };
-  const product = await Product.findOne(query).lean();
+  const product = await fromCache(req, res, `item:${idOrSlug.toLowerCase()}`, env.cache.ttlSeconds, () =>
+    Product.findOne(query).lean()
+  );
   if (!product || (!product.isActive && req.user?.role !== 'admin')) {
     throw ApiError.notFound('Product not found');
   }
@@ -66,6 +93,7 @@ export async function createProduct(req, res) {
     slug: await uniqueSlug(req.body.name),
     createdBy: req.user._id,
   });
+  await invalidate(CACHE_NS);
   res.status(201).json({ success: true, product });
 }
 
@@ -78,6 +106,7 @@ export async function updateProduct(req, res) {
   }
   Object.assign(product, req.body);
   await product.save();
+  await invalidate(CACHE_NS);
   res.json({ success: true, product });
 }
 
@@ -89,10 +118,13 @@ export async function deleteProduct(req, res) {
     { returnDocument: 'after' }
   );
   if (!product) throw ApiError.notFound('Product not found');
+  await invalidate(CACHE_NS);
   res.json({ success: true, message: 'Product deactivated' });
 }
 
-export async function listCategories(_req, res) {
-  const categories = await Product.distinct('category', { isActive: true });
+export async function listCategories(req, res) {
+  const categories = await fromCache(req, res, 'categories', env.cache.ttlSeconds * 5, () =>
+    Product.distinct('category', { isActive: true })
+  );
   res.json({ success: true, categories });
 }

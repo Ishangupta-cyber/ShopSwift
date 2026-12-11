@@ -33,3 +33,16 @@ Run with `npm run bench:queries`. The script drops the secondary indexes, measur
 - **Keyword search on common words.** "speaker" matches 1 in 8 products, so 12,500 documents are fetched and then sorted by date. Next steps would be Atlas Search, or sorting by relevance score with a cap.
 - **Text search matches whole words and their stems**, so "speakers" matches "speaker". It does not match partial words: "spea" will not find "speaker". Autocomplete would need Atlas Search or an n-gram index.
 - **Deep pages** (`?page=2000`) still pay for `skip()`. Cursor-based pagination (`?after=<lastId>`) would fix that if it ever matters.
+
+## 2. Redis cache (cache-aside)
+
+Product listings, product pages and categories are cached in Redis (`server/src/utils/cache.js`). Every response carries an `X-Cache: HIT | MISS | BYPASS` header so the cache can be watched live.
+
+| Design choice | Why |
+|---|---|
+| **Cache-aside** with a 60s TTL (+10% random jitter) | Simple and safe. Jitter stops thousands of keys written at the same moment from all expiring at the same moment. |
+| **Versioned keys** (`products:v7:list:...`). Admin writes run `INCR cache:version:products` | Invalidates every cached listing in O(1), without `KEYS`/`SCAN`, and works across many API instances. |
+| **Request coalescing** (in-flight promise map) | Stops a cache stampede. Measured: **50 concurrent requests for an uncached page caused ~1 MongoDB query instead of 50.** |
+| **Fail-open**: if Redis is down, the API reads from MongoDB (`X-Cache: BYPASS`) and reconnects in the background | The cache is an optimization, never a single point of failure. Tested by stopping Redis mid-traffic: every request still returned 200. |
+| **Admins bypass the cache** | The admin panel always sees fresh data, including hidden products. |
+| **Orders do not invalidate the cache** | During a flash sale every purchase would wipe the cache exactly when it matters most. Displayed stock can be up to 60s old, but this is safe: cart and checkout always check stock atomically in MongoDB. Live stock is a Phase 3 item. |

@@ -15,6 +15,13 @@ export const env = {
   port: Number(process.env.PORT) || 5000,
   mongoUri: process.env.MONGO_URI,
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  redis: {
+    url: process.env.REDIS_URL, // optional: without it the API runs without a cache
+  },
+  cache: {
+    enabled: process.env.CACHE_ENABLED !== 'false',
+    ttlSeconds: Number(process.env.CACHE_TTL_SECONDS) || 60,
+  },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET,
     refreshSecret: process.env.JWT_REFRESH_SECRET,

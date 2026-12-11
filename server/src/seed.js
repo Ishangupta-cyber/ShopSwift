@@ -6,10 +6,12 @@
  */
 import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
+import { closeRedis, connectRedis } from './config/redis.js';
 import { Cart } from './models/Cart.js';
 import { Order } from './models/Order.js';
 import { CATEGORIES, Product, slugify } from './models/Product.js';
 import { User } from './models/User.js';
+import { invalidate } from './utils/cache.js';
 
 const args = process.argv.slice(2);
 const fresh = args.includes('--fresh');
@@ -100,6 +102,9 @@ async function seed() {
     if (ops.length > BATCH) console.log(`  ...${Math.min(i + BATCH, ops.length)}/${ops.length}`);
   }
 
+  await connectRedis();
+  await invalidate('products'); // don't serve the old catalog from cache
+
   console.log(`Users ready: admin@shopswift.dev / admin123, user@shopswift.dev / user123`);
   console.log(`Products inserted: ${inserted} (total ${await Product.countDocuments()})`);
 }
@@ -109,4 +114,4 @@ seed()
     console.error(err);
     process.exitCode = 1;
   })
-  .finally(() => mongoose.connection.close());
+  .finally(() => Promise.allSettled([mongoose.connection.close(), closeRedis()]));

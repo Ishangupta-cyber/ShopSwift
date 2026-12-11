@@ -1,10 +1,13 @@
 import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { connectDB } from './config/db.js';
+import { closeRedis, connectRedis } from './config/redis.js';
 import app from './app.js';
 
 async function start() {
   await connectDB();
+  await connectRedis(); // never fatal: the API works without the cache
+
   const server = app.listen(env.port, () => {
     console.log(`ShopSwift API running on port ${env.port} (${env.nodeEnv})`);
   });
@@ -12,7 +15,7 @@ async function start() {
   const shutdown = (signal) => {
     console.log(`${signal} received, shutting down gracefully...`);
     server.close(async () => {
-      await mongoose.connection.close();
+      await Promise.allSettled([mongoose.connection.close(), closeRedis()]);
       process.exit(0);
     });
   };
